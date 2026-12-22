@@ -135,6 +135,7 @@ enum CFATheme {
         static let examDateEpoch = "prefExamDateEpoch"
         static let hasExamDate = "prefHasExamDate"
         static let appTheme = "prefAppTheme"
+        static let selectedLevel = "prefSelectedLevel"
     }
 
     static func readingUIFont(style: UIFont.TextStyle, useSerif: Bool) -> UIFont {

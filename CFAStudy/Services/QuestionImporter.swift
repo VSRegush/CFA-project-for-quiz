@@ -14,10 +14,12 @@ import CryptoKit
 /// `correctAnswer` may be a 0-based index (1) or a letter ("B").
 struct QuestionDTO: Codable, Equatable {
     var id: String
+    var level: Int?
     var topic: String
     var reading: String?
     var module: String?
     var los: String?
+    var vignette: String?
     var question: String
     var answers: [String]
     var correctAnswer: Int
@@ -26,30 +28,36 @@ struct QuestionDTO: Codable, Equatable {
     var difficulty: String?
     var source: String?
     var imageName: String?
+    var vignetteImageName: String?
+    var explanationImageName: String?
 
     enum CodingKeys: String, CodingKey {
-        case id, topic, reading, module, los, question, answers, correctAnswer
-        case explanation, formula, difficulty, source, imageName
+        case id, level, topic, reading, module, los, vignette, question, answers, correctAnswer
+        case explanation, formula, difficulty, source, imageName, vignetteImageName, explanationImageName
     }
 
-    init(id: String, topic: String, reading: String? = nil, module: String? = nil, los: String? = nil,
-         question: String, answers: [String], correctAnswer: Int,
+    init(id: String, level: Int? = nil, topic: String, reading: String? = nil, module: String? = nil, los: String? = nil,
+         vignette: String? = nil, question: String, answers: [String], correctAnswer: Int,
          explanation: String? = nil, formula: String? = nil,
          difficulty: String? = nil, source: String? = nil,
-         imageName: String? = nil) {
-        self.id = id; self.topic = topic; self.reading = reading; self.module = module; self.los = los
-        self.question = question; self.answers = answers; self.correctAnswer = correctAnswer
+         imageName: String? = nil, vignetteImageName: String? = nil,
+         explanationImageName: String? = nil) {
+        self.id = id; self.level = level; self.topic = topic; self.reading = reading; self.module = module; self.los = los
+        self.vignette = vignette; self.question = question; self.answers = answers; self.correctAnswer = correctAnswer
         self.explanation = explanation; self.formula = formula
         self.difficulty = difficulty; self.source = source; self.imageName = imageName
+        self.vignetteImageName = vignetteImageName; self.explanationImageName = explanationImageName
     }
 
     init(from decoder: Decoder) throws {
         let c = try decoder.container(keyedBy: CodingKeys.self)
         id = try c.decode(String.self, forKey: .id)
+        level = try c.decodeIfPresent(Int.self, forKey: .level)
         topic = try c.decode(String.self, forKey: .topic)
         reading = try c.decodeIfPresent(String.self, forKey: .reading)
         module = try c.decodeIfPresent(String.self, forKey: .module)
         los = try c.decodeIfPresent(String.self, forKey: .los)
+        vignette = try c.decodeIfPresent(String.self, forKey: .vignette)
         question = try c.decode(String.self, forKey: .question)
         answers = try c.decode([String].self, forKey: .answers)
         explanation = try c.decodeIfPresent(String.self, forKey: .explanation)
@@ -57,6 +65,8 @@ struct QuestionDTO: Codable, Equatable {
         difficulty = try c.decodeIfPresent(String.self, forKey: .difficulty)
         source = try c.decodeIfPresent(String.self, forKey: .source)
         imageName = try c.decodeIfPresent(String.self, forKey: .imageName)
+        vignetteImageName = try c.decodeIfPresent(String.self, forKey: .vignetteImageName)
+        explanationImageName = try c.decodeIfPresent(String.self, forKey: .explanationImageName)
         // Accept either a number (0-based index) or a letter ("A", "B", "C").
         if let index = try? c.decode(Int.self, forKey: .correctAnswer) {
             correctAnswer = index
@@ -197,11 +207,14 @@ enum QuestionImporter {
                 result.skipped += 1
                 continue
             }
+            let resolvedLevel = dto.level ?? (dto.id.hasPrefix("L2-") ? 2 : 1)
             if let q = byID[dto.id] {
+                q.level = resolvedLevel
                 q.topicName = topic.rawValue
                 q.reading = dto.reading ?? ""
                 q.module = dto.module ?? ""
                 q.los = dto.los ?? ""
+                q.vignette = dto.vignette ?? ""
                 q.text = dto.question
                 q.answers = dto.answers
                 q.correctIndex = dto.correctAnswer
@@ -210,16 +223,21 @@ enum QuestionImporter {
                 q.difficulty = dto.difficulty ?? "Medium"
                 q.source = dto.source ?? ""
                 q.imageName = dto.imageName ?? ""
+                q.vignetteImageName = dto.vignetteImageName ?? ""
+                q.explanationImageName = dto.explanationImageName ?? ""
                 result.updated += 1
             } else {
                 let q = Question(
-                    id: dto.id, topicName: topic.rawValue,
+                    id: dto.id, level: resolvedLevel, topicName: topic.rawValue,
                     reading: dto.reading ?? "", module: dto.module ?? "", los: dto.los ?? "",
+                    vignette: dto.vignette ?? "",
                     text: dto.question, answers: dto.answers,
                     correctIndex: dto.correctAnswer,
                     explanation: dto.explanation ?? "", formula: dto.formula ?? "",
                     difficulty: dto.difficulty ?? "Medium", source: dto.source ?? "",
-                    imageName: dto.imageName ?? "")
+                    imageName: dto.imageName ?? "",
+                    vignetteImageName: dto.vignetteImageName ?? "",
+                    explanationImageName: dto.explanationImageName ?? "")
                 context.insert(q)
                 byID[dto.id] = q
                 result.inserted += 1
@@ -233,21 +251,32 @@ enum QuestionImporter {
 
     private static let bundledHashKey = "bundledQuestionBankHash"
 
-    /// Imports Resources/questions.json the first time the app starts, and
-    /// again whenever that file changes (e.g. after you add new questions).
+    /// Imports bundled Resources/questions.json (Level I) and Resources/questions_l2.json (Level II)
+    /// the first time the app starts, and again whenever either file changes.
     @discardableResult
     static func importBundledQuestionsIfNeeded(into context: ModelContext,
                                                force: Bool = false) throws -> ImportResult? {
-        guard let url = Bundle.main.url(forResource: "questions", withExtension: "json") else {
-            return nil
+        let resourceNames = ["questions", "questions_l2"]
+        var payloads: [Data] = []
+        var hasher = SHA256()
+        for name in resourceNames {
+            if let url = Bundle.main.url(forResource: name, withExtension: "json"),
+               let data = try? Data(contentsOf: url) {
+                payloads.append(data)
+                hasher.update(data: data)
+            }
         }
-        let data = try Data(contentsOf: url)
-        let hash = SHA256.hash(data: data).map { String(format: "%02x", $0) }.joined()
+        guard !payloads.isEmpty else { return nil }
+        let hash = hasher.finalize().map { String(format: "%02x", $0) }.joined()
         let defaults = UserDefaults.standard
         if !force, defaults.string(forKey: bundledHashKey) == hash {
-            return nil // already imported this exact file
+            return nil // already imported these exact files
         }
-        let result = try upsert(try decodeJSON(data), into: context)
+        var combined: [QuestionDTO] = []
+        for data in payloads {
+            combined.append(contentsOf: try decodeJSON(data))
+        }
+        let result = try upsert(combined, into: context)
         defaults.set(hash, forKey: bundledHashKey)
         return result
     }

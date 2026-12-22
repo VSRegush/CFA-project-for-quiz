@@ -7,8 +7,10 @@ import SwiftData
 /// so importing an updated question bank never erases your progress.
 @Model
 final class Question {
-    /// Stable identifier, e.g. "FSA-1644570". Used to match progress records.
+    /// Stable identifier, e.g. "FSA-1644570" (Level I) or "L2-FSA-1685268" (Level II). Used to match progress records.
     @Attribute(.unique) var id: String
+    /// CFA curriculum level (1 = Level I, 2 = Level II).
+    var level: Int = 1
     /// Full topic name, see `Topic`.
     var topicName: String
     /// Reading label, e.g. "Reading 24: Capital Investments and Capital Allocation".
@@ -17,6 +19,8 @@ final class Question {
     var module: String = ""
     /// Learning Outcome Statement reference, e.g. "24.b".
     var los: String
+    /// Optional Level II case study / vignette passage shared across an item set.
+    var vignette: String = ""
     /// The question stem.
     var text: String
     /// Answer options (normally three: A, B, C).
@@ -29,17 +33,24 @@ final class Question {
     var source: String
     /// Optional bundled PNG name (without .png) for questions with diagrams/charts.
     var imageName: String = ""
+    /// Optional bundled PNG name (without .png) for diagrams inside a Level II vignette.
+    var vignetteImageName: String = ""
+    /// Optional bundled PNG name (without .png) for diagrams inside an explanation.
+    var explanationImageName: String = ""
 
-    init(id: String, topicName: String, reading: String = "", module: String = "", los: String = "",
-         text: String, answers: [String], correctIndex: Int,
+    init(id: String, level: Int = 1, topicName: String, reading: String = "", module: String = "", los: String = "",
+         vignette: String = "", text: String, answers: [String], correctIndex: Int,
          explanation: String = "", formula: String = "",
          difficulty: String = "Medium", source: String = "",
-         imageName: String = "") {
+         imageName: String = "", vignetteImageName: String = "",
+         explanationImageName: String = "") {
         self.id = id
+        self.level = level
         self.topicName = topicName
         self.reading = reading
         self.module = module
         self.los = los
+        self.vignette = vignette
         self.text = text
         self.answers = answers
         self.correctIndex = correctIndex
@@ -48,6 +59,8 @@ final class Question {
         self.difficulty = difficulty
         self.source = source
         self.imageName = imageName
+        self.vignetteImageName = vignetteImageName
+        self.explanationImageName = explanationImageName
     }
 
     /// The topic as an enum (nil only if the stored name is unknown).

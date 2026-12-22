@@ -10,10 +10,29 @@ struct StatisticsView: View {
         case priority = "Priority: Score Gain"
     }
 
-    @Query private var questions: [Question]
-    @Query private var progress: [QuestionProgress]
-    @Query private var records: [AnswerRecord]
+    @Query private var allQuestions: [Question]
+    @Query private var allProgress: [QuestionProgress]
+    @Query private var allRecords: [AnswerRecord]
+    @AppStorage(CFATheme.PrefKeys.selectedLevel) private var selectedLevel = 1
     @State private var sortMode: SortMode = .curriculum
+
+    private var questions: [Question] {
+        allQuestions.filter { $0.level == selectedLevel }
+    }
+
+    private var levelQuestionIDs: Set<String> {
+        Set(questions.map(\.id))
+    }
+
+    private var progress: [QuestionProgress] {
+        let ids = levelQuestionIDs
+        return allProgress.filter { ids.contains($0.questionID) }
+    }
+
+    private var records: [AnswerRecord] {
+        let ids = levelQuestionIDs
+        return allRecords.filter { ids.contains($0.questionID) }
+    }
 
     private var topicStats: [TopicStats] {
         StatisticsCalculator.topicStats(questions: questions, progress: progress)

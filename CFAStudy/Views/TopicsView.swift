@@ -4,9 +4,19 @@ import SwiftData
 /// V2 Practice Hub: Smart Study Presets + 10 CFA Level I Topics leading into the
 /// Live-Filtered Reading & Module Quiz Builder.
 struct TopicsView: View {
-    @Query private var questions: [Question]
-    @Query private var progress: [QuestionProgress]
+    @Query private var allQuestions: [Question]
+    @Query private var allProgress: [QuestionProgress]
+    @AppStorage(CFATheme.PrefKeys.selectedLevel) private var selectedLevel = 1
     @State private var activeSession: QuizSession?
+
+    private var questions: [Question] {
+        allQuestions.filter { $0.level == selectedLevel }
+    }
+
+    private var progress: [QuestionProgress] {
+        let ids = Set(questions.map(\.id))
+        return allProgress.filter { ids.contains($0.questionID) }
+    }
 
     private var topicStats: [TopicStats] {
         StatisticsCalculator.topicStats(questions: questions, progress: progress)
@@ -55,7 +65,7 @@ struct TopicsView: View {
                 .disabled(questions.isEmpty)
             }
 
-            Section("All 10 CFA Level I Topics") {
+            Section(selectedLevel == 2 ? "All 10 CFA Level II Topics" : "All 10 CFA Level I Topics") {
                 ForEach(topicStats) { stat in
                     if let topic = stat.topic {
                         NavigationLink {
@@ -128,6 +138,7 @@ struct TopicModulesView: View {
 
     @Query private var allQuestions: [Question]
     @Query private var progress: [QuestionProgress]
+    @AppStorage(CFATheme.PrefKeys.selectedLevel) private var selectedLevel = 1
     @State private var filter: SessionBuilder.Filter = .unanswered
     @State private var selectedModuleIDs: Set<String> = []
     @State private var sessionLength: Int = 20 // 0 = All
@@ -150,7 +161,7 @@ struct TopicModulesView: View {
     }
 
     private var topicQuestions: [Question] {
-        allQuestions.filter { $0.topicName == topic.rawValue }
+        allQuestions.filter { $0.level == selectedLevel && $0.topicName == topic.rawValue }
     }
 
     private var progressByID: [String: QuestionProgress] {

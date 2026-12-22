@@ -11,13 +11,35 @@ struct ReviewView: View {
     }
 
     @Environment(\.modelContext) private var context
-    @Query private var questions: [Question]
-    @Query private var progress: [QuestionProgress]
-    @Query(sort: \SavedQuiz.updatedAt, order: .reverse) private var savedQuizzes: [SavedQuiz]
+    @Query private var allQuestions: [Question]
+    @Query private var allProgress: [QuestionProgress]
+    @Query(sort: \SavedQuiz.updatedAt, order: .reverse) private var allSavedQuizzes: [SavedQuiz]
+    @AppStorage(CFATheme.PrefKeys.selectedLevel) private var selectedLevel = 1
     @State private var bankTab: BankTab = .incorrect
     @State private var showTopicDecks = false
     @State private var activeSession: QuizSession?
     @State private var flashcardSession: QuizSession?
+
+    private var questions: [Question] {
+        allQuestions.filter { $0.level == selectedLevel }
+    }
+
+    private var levelQuestionIDs: Set<String> {
+        Set(questions.map(\.id))
+    }
+
+    private var progress: [QuestionProgress] {
+        let ids = levelQuestionIDs
+        return allProgress.filter { ids.contains($0.questionID) }
+    }
+
+    private var savedQuizzes: [SavedQuiz] {
+        let ids = levelQuestionIDs
+        return allSavedQuizzes.filter { quiz in
+            guard let first = quiz.questionIDs.first else { return false }
+            return ids.contains(first)
+        }
+    }
 
     private var progressByID: [String: QuestionProgress] {
         Dictionary(progress.map { ($0.questionID, $0) }, uniquingKeysWith: { a, _ in a })

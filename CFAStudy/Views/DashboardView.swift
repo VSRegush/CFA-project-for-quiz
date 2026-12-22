@@ -6,13 +6,40 @@ import SwiftData
 struct DashboardView: View {
     @Environment(\.modelContext) private var context
     @Environment(\.horizontalSizeClass) private var sizeClass
-    @Query private var questions: [Question]
-    @Query private var progress: [QuestionProgress]
-    @Query private var records: [AnswerRecord]
-    @Query(sort: \SavedQuiz.updatedAt, order: .reverse) private var savedQuizzes: [SavedQuiz]
+    @Query private var allQuestions: [Question]
+    @Query private var allProgress: [QuestionProgress]
+    @Query private var allRecords: [AnswerRecord]
+    @Query(sort: \SavedQuiz.updatedAt, order: .reverse) private var allSavedQuizzes: [SavedQuiz]
 
+    @AppStorage(CFATheme.PrefKeys.selectedLevel) private var selectedLevel = 1
     @AppStorage(CFATheme.PrefKeys.hasExamDate) private var hasExamDate = false
     @AppStorage(CFATheme.PrefKeys.examDateEpoch) private var examDateEpoch: Double = 0
+
+    private var questions: [Question] {
+        allQuestions.filter { $0.level == selectedLevel }
+    }
+
+    private var levelQuestionIDs: Set<String> {
+        Set(questions.map(\.id))
+    }
+
+    private var progress: [QuestionProgress] {
+        let ids = levelQuestionIDs
+        return allProgress.filter { ids.contains($0.questionID) }
+    }
+
+    private var records: [AnswerRecord] {
+        let ids = levelQuestionIDs
+        return allRecords.filter { ids.contains($0.questionID) }
+    }
+
+    private var savedQuizzes: [SavedQuiz] {
+        let ids = levelQuestionIDs
+        return allSavedQuizzes.filter { quiz in
+            guard let first = quiz.questionIDs.first else { return false }
+            return ids.contains(first)
+        }
+    }
 
     @State private var activeSession: QuizSession?
     @State private var flashcardSession: QuizSession?
@@ -36,10 +63,11 @@ struct DashboardView: View {
 
     private var dataSignature: Int {
         var h = Hasher()
-        h.combine(questions.count)
-        h.combine(progress.count)
-        h.combine(records.count)
-        h.combine(savedQuizzes.count)
+        h.combine(selectedLevel)
+        h.combine(allQuestions.count)
+        h.combine(allProgress.count)
+        h.combine(allRecords.count)
+        h.combine(allSavedQuizzes.count)
         for p in progress {
             h.combine(p.timesAnswered)
             h.combine(p.timesCorrect)

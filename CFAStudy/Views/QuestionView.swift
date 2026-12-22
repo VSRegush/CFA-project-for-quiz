@@ -27,6 +27,7 @@ struct QuestionView: View {
     @State private var inspectorTab: InspectorTab = .tracker
     @State private var sidebarWidth: CGFloat = CFATheme.Layout.inspectorIdealWidth
     @State private var showInspectorSheet = false
+    @State private var isVignetteExpanded = true
 
     private let timer = Timer.publish(every: 1, on: .main, in: .common).autoconnect()
 
@@ -342,6 +343,52 @@ struct QuestionView: View {
 
             ScrollView {
                 VStack(alignment: .leading, spacing: 18) {
+                    // Level II Case Study / Vignette Card (collapsible)
+                    if !question.vignette.isEmpty {
+                        VStack(alignment: .leading, spacing: 12) {
+                            Button {
+                                withAnimation(.easeInOut(duration: 0.2)) {
+                                    isVignetteExpanded.toggle()
+                                }
+                            } label: {
+                                HStack(spacing: 8) {
+                                    Image(systemName: "doc.text.fill")
+                                        .font(.caption.weight(.semibold))
+                                        .foregroundStyle(Color.brand)
+                                    Text("Case Study / Vignette")
+                                        .font(.system(size: 11, weight: .bold))
+                                        .tracking(0.6)
+                                        .foregroundStyle(Color.brand)
+                                        .textCase(.uppercase)
+                                    Spacer()
+                                    Text(isVignetteExpanded ? "Hide" : "Show")
+                                        .font(.caption.weight(.medium))
+                                        .foregroundStyle(.secondary)
+                                    Image(systemName: isVignetteExpanded ? "chevron.up" : "chevron.down")
+                                        .font(.caption.weight(.semibold))
+                                        .foregroundStyle(.secondary)
+                                }
+                                .contentShape(Rectangle())
+                            }
+                            .buttonStyle(.plain)
+
+                            if isVignetteExpanded {
+                                Divider()
+                                RichContentView(text: question.vignette, textStyle: .body)
+                                if !question.vignetteImageName.isEmpty {
+                                    DiagramCardView(imageName: question.vignetteImageName, maxHeight: 360)
+                                }
+                            }
+                        }
+                        .frame(maxWidth: .infinity, alignment: .leading)
+                        .padding(18)
+                        .background(Color.elevatedSurface, in: RoundedRectangle(cornerRadius: CFATheme.Layout.cardRadius, style: .continuous))
+                        .overlay(
+                            RoundedRectangle(cornerRadius: CFATheme.Layout.cardRadius, style: .continuous)
+                                .stroke(Color.brand.opacity(0.3), lineWidth: 1)
+                        )
+                    }
+
                     // Editorial Question Card (660pt max reading measure)
                     VStack(alignment: .leading, spacing: 12) {
                         HStack {
@@ -672,6 +719,10 @@ struct QuestionView: View {
                 RichContentView(text: question.explanation, textStyle: .callout)
             }
 
+            if !question.explanationImageName.isEmpty {
+                DiagramCardView(imageName: question.explanationImageName, maxHeight: 340)
+            }
+
             HStack {
                 Button {
                     inspectorTab = .aiTutor
@@ -859,7 +910,13 @@ struct QuestionView: View {
     }
 
     private func copyQuestion(_ question: Question) {
-        var lines = [plainTextFromMath(question.text), ""]
+        var lines: [String] = []
+        if !question.vignette.isEmpty {
+            lines.append(plainTextFromMath(question.vignette))
+            lines.append("")
+        }
+        lines.append(plainTextFromMath(question.text))
+        lines.append("")
         for (idx, ans) in question.answers.enumerated() {
             lines.append("\(Question.letter(for: idx))) \(plainTextFromMath(ans))")
         }

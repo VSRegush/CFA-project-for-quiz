@@ -44,6 +44,7 @@ struct RootView: View {
     @AppStorage(CFATheme.PrefKeys.hasExamDate) private var hasExamDate = false
     @AppStorage(CFATheme.PrefKeys.examDateEpoch) private var examDateEpoch: Double = 0
     @AppStorage(CFATheme.PrefKeys.appTheme) private var appThemeRaw = AppTheme.system.rawValue
+    @AppStorage(CFATheme.PrefKeys.selectedLevel) private var selectedLevel = 1
     @State private var selection: AppSection? = .dashboard
     @State private var isSidebarCollapsed = false
     @State private var isNarrowWindow = false
@@ -78,7 +79,7 @@ struct RootView: View {
                             Divider()
 
                             NavigationStack { (selection ?? .dashboard).content }
-                                .id(selection)
+                                .id("\(selection?.rawValue ?? "")-\(selectedLevel)")
                                 .frame(maxWidth: .infinity, maxHeight: .infinity)
                         }
 
@@ -171,7 +172,7 @@ struct RootView: View {
                         Text("CFA Study")
                             .font(.subheadline.weight(.bold))
                             .lineLimit(1)
-                        Text("Level I · QBank")
+                        Text(selectedLevel == 2 ? "Level II · QBank" : "Level I · QBank")
                             .font(.caption2.monospacedDigit())
                             .foregroundStyle(.secondary)
                             .lineLimit(1)
@@ -184,6 +185,50 @@ struct RootView: View {
             .padding(.trailing, 12)
             .padding(.top, 10)
             .padding(.bottom, 10)
+
+            // Quick Level I / Level II Switcher
+            if collapsed {
+                Button {
+                    withAnimation(.easeInOut(duration: 0.15)) {
+                        selectedLevel = selectedLevel == 1 ? 2 : 1
+                    }
+                } label: {
+                    Text(selectedLevel == 2 ? "L2" : "L1")
+                        .font(.caption.weight(.bold).monospacedDigit())
+                        .foregroundStyle(Color.brand)
+                        .frame(width: 38, height: 28)
+                        .background(Color.brandTint, in: RoundedRectangle(cornerRadius: 8, style: .continuous))
+                }
+                .buttonStyle(.plain)
+                .help("Switch between CFA Level I and Level II")
+                .padding(.bottom, 10)
+            } else {
+                HStack(spacing: 4) {
+                    ForEach([1, 2], id: \.self) { lvl in
+                        let active = selectedLevel == lvl
+                        Button {
+                            withAnimation(.easeInOut(duration: 0.15)) {
+                                selectedLevel = lvl
+                            }
+                        } label: {
+                            Text(lvl == 1 ? "Level I" : "Level II")
+                                .font(.caption.weight(.semibold))
+                                .foregroundStyle(active ? CFATheme.Colors.onBrand : .secondary)
+                                .frame(maxWidth: .infinity)
+                                .padding(.vertical, 6)
+                                .background(
+                                    active ? Color.brand : Color.clear,
+                                    in: RoundedRectangle(cornerRadius: 7, style: .continuous)
+                                )
+                        }
+                        .buttonStyle(.plain)
+                    }
+                }
+                .padding(3)
+                .background(Color.elevatedSurface, in: RoundedRectangle(cornerRadius: 9, style: .continuous))
+                .padding(.horizontal, 12)
+                .padding(.bottom, 10)
+            }
 
             VStack(spacing: 6) {
                 ForEach(AppSection.allCases) { section in

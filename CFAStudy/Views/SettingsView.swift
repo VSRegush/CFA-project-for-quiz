@@ -9,6 +9,7 @@ struct SettingsView: View {
     @Query private var questions: [Question]
     @Query private var progress: [QuestionProgress]
 
+    @AppStorage(CFATheme.PrefKeys.selectedLevel) private var selectedLevel = 1
     @AppStorage(CFATheme.PrefKeys.useSerifReading) private var useSerifReading = false
     @AppStorage(CFATheme.PrefKeys.appTheme) private var appThemeRaw = AppTheme.system.rawValue
     @AppStorage(CFATheme.PrefKeys.hasExamDate) private var hasExamDate = false
@@ -77,8 +78,21 @@ struct SettingsView: View {
                 }
             }
 
+            Section("CFA Exam Level") {
+                Picker("Active Curriculum", selection: $selectedLevel) {
+                    Text("CFA Level I").tag(1)
+                    Text("CFA Level II").tag(2)
+                }
+                .pickerStyle(.segmented)
+
+                let l1Count = questions.filter { $0.level == 1 }.count
+                let l2Count = questions.filter { $0.level == 2 }.count
+                LabeledContent("Level I Questions", value: "\(l1Count)")
+                LabeledContent("Level II Questions", value: "\(l2Count)")
+            }
+
             Section("Question Bank") {
-                LabeledContent("Questions Loaded", value: "\(questions.count)")
+                LabeledContent("Total Questions Loaded", value: "\(questions.count)")
                 LabeledContent("Questions Studied", value: "\(progress.filter { $0.timesAnswered > 0 }.count)")
 
                 Button {
