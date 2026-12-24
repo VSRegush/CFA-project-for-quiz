@@ -104,7 +104,7 @@ enum FSRSScheduler {
         } else if rating == .good || rating == .easy {
             p.needsReview = false
         }
-        try? service.context.save()
+        try? service.context.saveStudyChanges()
     }
 
     static func formatInterval(_ days: Double) -> String {

@@ -112,7 +112,7 @@ struct FlashcardSessionView: View {
                                         .frame(maxWidth: .infinity)
                                         .padding(.vertical, 12)
                                 }
-                                .buttonStyle(.borderedProminent)
+                                .buttonStyle(.brandProminent)
                                 .keyboardShortcut(.space, modifiers: [])
                                 .padding()
                                 .frame(maxWidth: 620)
@@ -131,7 +131,7 @@ struct FlashcardSessionView: View {
                         Text("Reviewed \(cards.count) cards with FSRS spaced repetition.")
                             .foregroundStyle(.secondary)
                         Button("Done") { dismiss() }
-                            .buttonStyle(.borderedProminent)
+                            .buttonStyle(.brandProminent)
                     }
                     .padding()
                 }

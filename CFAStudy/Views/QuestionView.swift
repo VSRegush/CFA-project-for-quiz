@@ -23,6 +23,7 @@ struct QuestionView: View {
     @State private var showInspector = true
     @State private var canShowInlineInspector = false
     @State private var isNarrowQuiz = false
+    @State private var isRoomyQuiz = true
     @State private var overlayDrawerWidth: CGFloat = 340
     @State private var inspectorTab: InspectorTab = .tracker
     @State private var sidebarWidth: CGFloat = CFATheme.Layout.inspectorIdealWidth
@@ -117,6 +118,13 @@ struct QuestionView: View {
                 if wideEnough { showInspectorSheet = false }
             }
         }
+        // Portrait iPad: start with the Inspector closed so the question gets the full width
+        .onGeometryChange(for: Bool.self) { proxy in
+            proxy.size.width >= 1000
+        } action: { roomy in
+            isRoomyQuiz = roomy
+            showInspector = roomy
+        }
         .onGeometryChange(for: Bool.self) { proxy in
             proxy.size.width < 500
         } action: { narrow in
@@ -132,7 +140,8 @@ struct QuestionView: View {
             }
         }
         .background(Color.screenBackground)
-        .navigationTitle(title)
+        // The open Inspector already shows the title; in portrait the bar title would straddle its divider
+        .navigationTitle(!isRoomyQuiz && canShowInlineInspector && showInspector ? "" : title)
         .navigationBarTitleDisplayMode(.inline)
         .toolbar {
             if !viewModel.isFinished, viewModel.current != nil {
@@ -245,73 +254,98 @@ struct QuestionView: View {
             // Kaplan-style Question Header: [⊗ Exit] [🔖 Bookmark] [⚑ Flag]  Question 1 of 20  ...  Timer
             VStack(spacing: 8) {
                 HStack(spacing: 12) {
-                    // Circular Exit QBank button (Kaplan top-left placement)
-                    if viewModel.completedAt == nil {
-                        Menu {
-                            Button {
-                                didExitWithoutSaving = false
-                                viewModel.persist(using: service, forceCreate: true)
-                                dismiss()
-                            } label: {
-                                Label("Save & Exit (Resume Later)", systemImage: "square.and.arrow.down")
-                            }
+                    HStack(spacing: sizeClass == .regular ? 4 : 0) {
+                        let actionBtnSize: CGFloat = sizeClass == .regular ? 40 : 36
+                        // Circular Exit QBank button (Kaplan top-left placement)
+                        if viewModel.completedAt == nil {
+                            Menu {
+                                Button {
+                                    didExitWithoutSaving = false
+                                    viewModel.persist(using: service, forceCreate: true)
+                                    dismiss()
+                                } label: {
+                                    Label("Save & Exit (Resume Later)", systemImage: "square.and.arrow.down")
+                                }
 
-                            Button(role: .destructive) {
-                                didExitWithoutSaving = true
-                                viewModel.discardSavedQuiz(using: service)
+                                Button(role: .destructive) {
+                                    didExitWithoutSaving = true
+                                    viewModel.discardSavedQuiz(using: service)
+                                    dismiss()
+                                } label: {
+                                    Label("Exit Without Saving", systemImage: "xmark.circle")
+                                }
+                            } label: {
+                                Image(systemName: "xmark")
+                                    .font(sizeClass == .regular ? .body.weight(.semibold) : .subheadline.weight(.semibold))
+                                    .foregroundStyle(.secondary)
+                                    .frame(width: actionBtnSize, height: actionBtnSize)
+                                    .background(Color.elevatedSurface, in: Circle())
+                                    .overlay(Circle().stroke(Color.hairline, lineWidth: 1))
+                                    .frame(width: 44, height: 44)
+                                    .contentShape(Circle())
+                            }
+                            // .borderlessButton becomes a native Mac button that drops the circle styling
+                            .menuStyle(.button)
+                            .buttonStyle(.plain)
+                            .menuIndicator(.hidden)
+                            .fixedSize()
+                            .help("Exit Quiz")
+                            .accessibilityLabel("Exit Quiz")
+                        } else {
+                            Button {
                                 dismiss()
                             } label: {
-                                Label("Exit Without Saving", systemImage: "xmark.circle")
+                                Image(systemName: "xmark")
+                                    .font(sizeClass == .regular ? .body.weight(.semibold) : .subheadline.weight(.semibold))
+                                    .foregroundStyle(.secondary)
+                                    .frame(width: actionBtnSize, height: actionBtnSize)
+                                    .background(Color.elevatedSurface, in: Circle())
+                                    .overlay(Circle().stroke(Color.hairline, lineWidth: 1))
+                                    .frame(width: 44, height: 44)
+                                    .contentShape(Circle())
                             }
-                        } label: {
-                            Image(systemName: "xmark")
-                                .font(.caption.weight(.bold))
-                                .foregroundStyle(.secondary)
-                                .frame(width: 30, height: 30)
-                                .background(Color.elevatedSurface, in: Circle())
-                                .overlay(Circle().stroke(Color.hairline, lineWidth: 1))
+                            .buttonStyle(.plain)
+                            .help("Close")
+                            .accessibilityLabel("Close")
                         }
-                        .menuStyle(.borderlessButton)
-                        .menuIndicator(.hidden)
-                        .fixedSize()
-                        .help("Exit Quiz")
-                        .accessibilityLabel("Exit Quiz")
-                    } else {
+
+                        // Bookmark & Session Flag right beside Question # (fingertip-friendly touch targets)
                         Button {
-                            dismiss()
+                            viewModel.toggleBookmark(using: service)
                         } label: {
-                            Image(systemName: "xmark")
-                                .font(.caption.weight(.bold))
-                                .foregroundStyle(.secondary)
-                                .frame(width: 30, height: 30)
-                                .background(Color.elevatedSurface, in: Circle())
-                                .overlay(Circle().stroke(Color.hairline, lineWidth: 1))
+                            Image(systemName: viewModel.isBookmarked ? "bookmark.fill" : "bookmark")
+                                .font(sizeClass == .regular ? .body.weight(.semibold) : .subheadline.weight(.semibold))
+                                .foregroundStyle(viewModel.isBookmarked ? Color.brand : .secondary)
+                                .frame(width: actionBtnSize, height: actionBtnSize)
+                                .background(viewModel.isBookmarked ? Color.brandTint : Color.elevatedSurface, in: Circle())
+                                .overlay(
+                                    Circle().stroke(viewModel.isBookmarked ? Color.brand.opacity(0.45) : Color.hairline, lineWidth: 1)
+                                )
+                                .frame(width: 44, height: 44)
+                                .contentShape(Circle())
                         }
                         .buttonStyle(.plain)
-                        .help("Close")
-                        .accessibilityLabel("Close")
-                    }
+                        .help(viewModel.isBookmarked ? "Remove Bookmark" : "Bookmark Question")
+                        .accessibilityLabel(viewModel.isBookmarked ? "Remove bookmark" : "Bookmark question")
 
-                    // Bookmark & Session Flag right beside Question # (Kaplan style)
-                    Button {
-                        viewModel.toggleBookmark(using: service)
-                    } label: {
-                        Image(systemName: viewModel.isBookmarked ? "bookmark.fill" : "bookmark")
-                            .font(.subheadline)
-                            .foregroundStyle(viewModel.isBookmarked ? Color.brand : .secondary)
+                        Button {
+                            viewModel.toggleFlag(using: service)
+                        } label: {
+                            Image(systemName: viewModel.isCurrentFlagged ? "flag.fill" : "flag")
+                                .font(sizeClass == .regular ? .body.weight(.semibold) : .subheadline.weight(.semibold))
+                                .foregroundStyle(viewModel.isCurrentFlagged ? Color.warning : .secondary)
+                                .frame(width: actionBtnSize, height: actionBtnSize)
+                                .background(viewModel.isCurrentFlagged ? Color.warningTint : Color.elevatedSurface, in: Circle())
+                                .overlay(
+                                    Circle().stroke(viewModel.isCurrentFlagged ? Color.warning.opacity(0.45) : Color.hairline, lineWidth: 1)
+                                )
+                                .frame(width: 44, height: 44)
+                                .contentShape(Circle())
+                        }
+                        .buttonStyle(.plain)
+                        .help(viewModel.isCurrentFlagged ? "Unflag Question" : "Flag for Review")
+                        .accessibilityLabel(viewModel.isCurrentFlagged ? "Unflag question" : "Flag for review")
                     }
-                    .buttonStyle(.plain)
-                    .accessibilityLabel(viewModel.isBookmarked ? "Remove bookmark" : "Bookmark question")
-
-                    Button {
-                        viewModel.toggleFlag(using: service)
-                    } label: {
-                        Image(systemName: viewModel.isCurrentFlagged ? "flag.fill" : "flag")
-                            .font(.subheadline)
-                            .foregroundStyle(viewModel.isCurrentFlagged ? Color.warning : .secondary)
-                    }
-                    .buttonStyle(.plain)
-                    .accessibilityLabel(viewModel.isCurrentFlagged ? "Unflag question" : "Flag for review")
 
                     VStack(alignment: .leading, spacing: 2) {
                         Text(viewModel.progressText)
@@ -468,7 +502,7 @@ struct QuestionView: View {
                                 .frame(maxWidth: .infinity)
                                 .padding(.vertical, 10)
                         }
-                        .buttonStyle(.borderedProminent)
+                        .buttonStyle(.brandProminent)
                         .disabled(viewModel.selectedIndex == nil)
                     } else {
                         Spacer()
@@ -489,7 +523,7 @@ struct QuestionView: View {
                         .padding(.vertical, 10)
                         .padding(.horizontal, isNarrowQuiz ? 14 : 16)
                     }
-                    .buttonStyle(.borderedProminent)
+                    .buttonStyle(.brandProminent)
                     .keyboardShortcut(.rightArrow, modifiers: [])
                 }
                 .padding(.horizontal, isNarrowQuiz ? 12 : 16)
@@ -504,7 +538,8 @@ struct QuestionView: View {
     private var compactQuestionNumberStrip: some View {
         ScrollViewReader { proxy in
             ScrollView(.horizontal, showsIndicators: false) {
-                HStack(spacing: 6) {
+                // Lazy: a quiz can have hundreds of questions, only a few are on screen.
+                LazyHStack(spacing: 6) {
                     ForEach(Array(viewModel.questions.enumerated()), id: \.offset) { idx, q in
                         let isCurrent = idx == viewModel.index
                         let st = viewModel.status(for: q)
@@ -540,6 +575,7 @@ struct QuestionView: View {
                         .id(idx)
                     }
                 }
+                .frame(height: 28)
                 .padding(.vertical, 2)
             }
             .onChange(of: viewModel.index) { _, newIdx in
@@ -626,8 +662,11 @@ struct QuestionView: View {
                         .foregroundStyle(isEliminated ? Color.brand : .secondary)
                         .frame(width: 28, height: 28)
                         .background(Color.elevatedSurface, in: RoundedRectangle(cornerRadius: 7, style: .continuous))
+                        .frame(width: 44, height: 44)
+                        .contentShape(Rectangle())
                 }
                 .buttonStyle(.plain)
+                .padding(-8) // 44pt touch target without making the row taller
                 .accessibilityLabel(isEliminated ? "Restore choice \(Question.letter(for: index))" : "Eliminate choice \(Question.letter(for: index))")
             } else if isCorrectOption {
                 Image(systemName: "checkmark.circle.fill")
@@ -857,7 +896,7 @@ struct QuestionView: View {
                             .frame(maxWidth: .infinity)
                             .padding(.vertical, 12)
                     }
-                    .buttonStyle(.borderedProminent)
+                    .buttonStyle(.brandProminent)
 
                     if !viewModel.missed.isEmpty {
                         Button {
@@ -947,6 +986,9 @@ private struct QuizTrackerPanel: View {
     }
 
     @State private var rowFilter: RowFilter = .all
+    @State private var gridHeight: CGFloat = 0
+    /// Six full rows plus a peek at the seventh, so longer quizzes look scrollable.
+    private let maxGridHeight: CGFloat = 225
 
     private var filteredIndices: [Int] {
         viewModel.questions.indices.filter { idx in
@@ -968,9 +1010,7 @@ private struct QuizTrackerPanel: View {
                         Text(viewModel.title)
                             .font(.subheadline.weight(.semibold))
                             .lineLimit(1)
-                        Text("Time: \(formatDuration(viewModel.elapsedSeconds)) · Avg \(viewModel.avgSecondsPerQuestion)s/Q")
-                            .font(.caption.monospacedDigit())
-                            .foregroundStyle(.secondary)
+                        QuizPaceText(viewModel: viewModel)
                     }
                     Spacer()
                     Text(viewModel.answeredCount == 0 ? "—" : "\(viewModel.scorePercent)%")
@@ -985,8 +1025,8 @@ private struct QuizTrackerPanel: View {
                         )
                 }
 
-                // Scannable Question Pill Grid
-                LazyVGrid(columns: Array(repeating: GridItem(.flexible(), spacing: 6), count: 5), spacing: 6) {
+                // Scannable Question Pill Grid (scrollable & height-bounded for large quizzes)
+                let gridContent = LazyVGrid(columns: Array(repeating: GridItem(.flexible(), spacing: 6), count: 5), spacing: 6) {
                     ForEach(Array(viewModel.questions.enumerated()), id: \.element.id) { idx, q in
                         let st = viewModel.status(for: q)
                         let flagged = viewModel.isFlagged(q)
@@ -1016,7 +1056,26 @@ private struct QuizTrackerPanel: View {
                             }
                         }
                         .buttonStyle(.plain)
+                        .id(idx)
                     }
+                }
+
+                if viewModel.questions.count > 25 {
+                    ScrollViewReader { gridProxy in
+                        ScrollView(.vertical, showsIndicators: true) {
+                            gridContent
+                                .padding(2)
+                                .onGeometryChange(for: CGFloat.self) { $0.size.height } action: { gridHeight = $0 }
+                        }
+                        .frame(height: gridHeight > 0 ? min(gridHeight, maxGridHeight) : maxGridHeight)
+                        .onChange(of: viewModel.index) { _, newIdx in
+                            withAnimation(.easeInOut(duration: 0.2)) {
+                                gridProxy.scrollTo(newIdx, anchor: .center)
+                            }
+                        }
+                    }
+                } else {
+                    gridContent
                 }
             }
             .padding(12)
@@ -1142,6 +1201,17 @@ private struct QuizTrackerPanel: View {
         case .incorrect: return .incorrect
         case .unanswered: return isCurrent ? .brand : .primary
         }
+    }
+}
+
+/// Isolated so 1-second ticks redraw only this line, not the whole tracker panel.
+private struct QuizPaceText: View {
+    let viewModel: QuizViewModel
+
+    var body: some View {
+        Text("Time: \(formatDuration(viewModel.elapsedSeconds)) · Avg \(viewModel.avgSecondsPerQuestion)s/Q")
+            .font(.caption.monospacedDigit())
+            .foregroundStyle(.secondary)
     }
 }
 

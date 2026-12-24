@@ -10,67 +10,32 @@ struct StatisticsView: View {
         case priority = "Priority: Score Gain"
     }
 
-    @Query private var allQuestions: [Question]
-    @Query private var allProgress: [QuestionProgress]
-    @Query private var allRecords: [AnswerRecord]
+    @Environment(StudyData.self) private var study
     @AppStorage(CFATheme.PrefKeys.selectedLevel) private var selectedLevel = 1
     @State private var sortMode: SortMode = .curriculum
 
-    private var questions: [Question] {
-        allQuestions.filter { $0.level == selectedLevel }
-    }
-
-    private var levelQuestionIDs: Set<String> {
-        Set(questions.map(\.id))
-    }
-
-    private var progress: [QuestionProgress] {
-        let ids = levelQuestionIDs
-        return allProgress.filter { ids.contains($0.questionID) }
-    }
-
-    private var records: [AnswerRecord] {
-        let ids = levelQuestionIDs
-        return allRecords.filter { ids.contains($0.questionID) }
-    }
-
-    private var topicStats: [TopicStats] {
-        StatisticsCalculator.topicStats(questions: questions, progress: progress)
-    }
-
-    private var sortedTopics: [TopicStats] {
+    private func sorted(_ stats: [TopicStats]) -> [TopicStats] {
         switch sortMode {
         case .curriculum:
-            return topicStats
+            return stats
         case .priority:
-            return topicStats.sorted {
-                StatisticsCalculator.priorityScoreGain(for: $0) > StatisticsCalculator.priorityScoreGain(for: $1)
+            return stats.sorted {
+                StatisticsCalculator.priorityScoreGain(for: $0, level: selectedLevel) > StatisticsCalculator.priorityScoreGain(for: $1, level: selectedLevel)
             }
         }
     }
 
-    private var overall: TopicStats {
-        StatisticsCalculator.overall(topicStats)
-    }
-
-    private var weightedReadiness: Double? {
-        StatisticsCalculator.weightedReadiness(topics: topicStats)
-    }
-
-    private var daily: [(date: Date, count: Int, correct: Int)] {
-        StatisticsCalculator.dailyActivity(records: records, days: 14)
-    }
-
     var body: some View {
+        let data = study.level(selectedLevel)
         ScrollView {
             VStack(alignment: .leading, spacing: 20) {
                 Text("Statistics")
                     .font(.system(size: 28, weight: .bold))
                     .padding(.top, 4)
 
-                summaryGrid
-                activityChart
-                topicTable
+                summaryGrid(data)
+                activityChart(data.days)
+                topicTable(sorted(data.topicStats))
             }
             .padding(.horizontal, 24)
             .padding(.vertical, 16)
@@ -82,8 +47,10 @@ struct StatisticsView: View {
         .toolbar(.hidden, for: .navigationBar)
     }
 
-    private var summaryGrid: some View {
-        LazyVGrid(columns: [GridItem(.flexible()), GridItem(.flexible())], spacing: 12) {
+    private func summaryGrid(_ data: StudyData.Level) -> some View {
+        let overall = data.overall
+        let weightedReadiness = data.weightedReadiness
+        return LazyVGrid(columns: [GridItem(.flexible()), GridItem(.flexible())], spacing: 12) {
             StatTile(title: "Weighted Readiness",
                      value: weightedReadiness.map(percent) ?? "—",
                      systemImage: "target",
@@ -98,8 +65,9 @@ struct StatisticsView: View {
         }
     }
 
-    private var activityChart: some View {
-        VStack(alignment: .leading, spacing: 12) {
+    private func activityChart(_ dayCounts: [Date: StatisticsCalculator.DayCount]) -> some View {
+        let daily = StatisticsCalculator.dailyActivity(dayCounts, days: 14)
+        return VStack(alignment: .leading, spacing: 12) {
             HStack {
                 Text("Last 14 Days")
                     .font(.headline)
@@ -114,7 +82,7 @@ struct StatisticsView: View {
                 }
             }
 
-            if records.isEmpty {
+            if dayCounts.isEmpty {
                 Text("Answer a few questions to see your daily study activity here.")
                     .font(.subheadline)
                     .foregroundStyle(.secondary)
@@ -153,7 +121,7 @@ struct StatisticsView: View {
         )
     }
 
-    private var topicTable: some View {
+    private func topicTable(_ sortedTopics: [TopicStats]) -> some View {
         VStack(alignment: .leading, spacing: 12) {
             HStack {
                 Text("Accuracy by Topic")
@@ -172,12 +140,12 @@ struct StatisticsView: View {
             VStack(spacing: 0) {
                 ForEach(Array(sortedTopics.enumerated()), id: \.element.id) { index, stat in
                     if let topic = stat.topic {
-                        let impact = StatisticsCalculator.priorityScoreGain(for: stat) * 100
+                        let impact = StatisticsCalculator.priorityScoreGain(for: stat, level: selectedLevel) * 100
                         VStack(alignment: .leading, spacing: 8) {
                             HStack(spacing: 8) {
                                 Text(topic.rawValue)
                                     .font(.subheadline.weight(.medium))
-                                Text(topic.examWeight)
+                                Text(topic.examWeight(level: selectedLevel))
                                     .font(.caption2)
                                     .foregroundStyle(.secondary)
                                     .padding(.horizontal, 6)

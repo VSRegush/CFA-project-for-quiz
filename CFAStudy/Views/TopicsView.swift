@@ -4,29 +4,20 @@ import SwiftData
 /// V2 Practice Hub: Smart Study Presets + 10 CFA Level I Topics leading into the
 /// Live-Filtered Reading & Module Quiz Builder.
 struct TopicsView: View {
-    @Query private var allQuestions: [Question]
-    @Query private var allProgress: [QuestionProgress]
+    @Environment(QuestionBank.self) private var bank
+    @Environment(StudyData.self) private var study
     @AppStorage(CFATheme.PrefKeys.selectedLevel) private var selectedLevel = 1
     @State private var activeSession: QuizSession?
 
-    private var questions: [Question] {
-        allQuestions.filter { $0.level == selectedLevel }
-    }
-
-    private var progress: [QuestionProgress] {
-        let ids = Set(questions.map(\.id))
-        return allProgress.filter { ids.contains($0.questionID) }
-    }
-
-    private var topicStats: [TopicStats] {
-        StatisticsCalculator.topicStats(questions: questions, progress: progress)
-    }
+    private var level: QuestionBank.Level { bank.level(selectedLevel) }
 
     private var highWeightTopics: Set<String> {
-        Set([Topic.ethics, .financialStatementAnalysis, .equity, .fixedIncome].map(\.rawValue))
+        Set(Topic.allCases.filter { $0.isHighWeight(level: selectedLevel) }.map(\.rawValue))
     }
 
     var body: some View {
+        let level = level
+        let data = study.level(selectedLevel)
         List {
             Section {
                 Text("Practice")
@@ -37,36 +28,39 @@ struct TopicsView: View {
 
             Section("Quick Drills") {
                 Button {
-                    let qs = SessionBuilder.questions(from: questions, progress: progress,
+                    let qs = SessionBuilder.questions(from: level.infos, progress: data.progress,
                                                       filter: .all, limit: 30)
                     if !qs.isEmpty {
-                        activeSession = QuizSession(title: "Mixed Practice (30)", questions: qs)
+                        activeSession = QuizSession(title: "Mixed Practice (30)", questions: level.questions(for: qs))
                     }
                 } label: {
                     presetRow(icon: "shuffle", tint: .brand,
                               title: "Mixed Practice (30)",
                               subtitle: "Random questions across all 10 topics")
                 }
-                .disabled(questions.isEmpty)
+                .disabled(level.infos.isEmpty)
 
                 Button {
-                    let pool = questions.filter { highWeightTopics.contains($0.topicName) }
-                    let qs = SessionBuilder.questions(from: pool, progress: progress,
+                    let pool = level.infos.filter { highWeightTopics.contains($0.topicName) }
+                    let qs = SessionBuilder.questions(from: pool, progress: data.progress,
                                                       filter: .unanswered, limit: 20)
                     let finalQs = qs.isEmpty ? Array(pool.shuffled().prefix(20)) : qs
                     if !finalQs.isEmpty {
-                        activeSession = QuizSession(title: "High-Weight Drill (20)", questions: finalQs)
+                        activeSession = QuizSession(title: "High-Weight Drill (20)", questions: level.questions(for: finalQs))
                     }
                 } label: {
                     presetRow(icon: "bolt.fill", tint: .warning,
                               title: "High-Weight Topics Drill (20)",
-                              subtitle: "Ethics, FSA, Equity & Fixed Income (~55% of exam)")
+                              subtitle: selectedLevel == 2
+                                ? "Ethics, FSA, Equity, Fixed Income & Portfolio (~60% of exam)"
+                                : "Ethics, FSA, Equity & Fixed Income (~55% of exam)")
                 }
-                .disabled(questions.isEmpty)
+                .disabled(level.infos.isEmpty)
             }
+            .listRowBackground(Color.cardBackground)
 
             Section(selectedLevel == 2 ? "All 10 CFA Level II Topics" : "All 10 CFA Level I Topics") {
-                ForEach(topicStats) { stat in
+                ForEach(data.topicStats) { stat in
                     if let topic = stat.topic {
                         NavigationLink {
                             TopicModulesView(topic: topic)
@@ -80,7 +74,7 @@ struct TopicsView: View {
                                     HStack(spacing: 10) {
                                         Text("\(stat.answeredQuestions)/\(stat.totalQuestions) used")
                                             .monospacedDigit()
-                                        Text("Weight \(topic.examWeight)")
+                                        Text("Weight \(topic.examWeight(level: selectedLevel))")
                                         if stat.attempts > 0 {
                                             Text("Score \(percent(stat.accuracy))")
                                                 .fontWeight(.semibold)
@@ -97,6 +91,7 @@ struct TopicsView: View {
                     }
                 }
             }
+            .listRowBackground(Color.cardBackground)
         }
         .scrollContentBackground(.hidden)
         .background(Color.screenBackground)
@@ -113,7 +108,7 @@ struct TopicsView: View {
         HStack(spacing: 12) {
             Image(systemName: icon)
                 .font(.body.weight(.semibold))
-                .foregroundStyle(.white)
+                .foregroundStyle(CFATheme.Colors.onBrand)
                 .frame(width: 34, height: 34)
                 .background(tint, in: RoundedRectangle(cornerRadius: 8, style: .continuous))
             VStack(alignment: .leading, spacing: 2) {
@@ -136,8 +131,8 @@ struct TopicsView: View {
 struct TopicModulesView: View {
     let topic: Topic
 
-    @Query private var allQuestions: [Question]
-    @Query private var progress: [QuestionProgress]
+    @Environment(QuestionBank.self) private var bank
+    @Environment(StudyData.self) private var study
     @AppStorage(CFATheme.PrefKeys.selectedLevel) private var selectedLevel = 1
     @State private var filter: SessionBuilder.Filter = .unanswered
     @State private var selectedModuleIDs: Set<String> = []
@@ -149,7 +144,7 @@ struct TopicModulesView: View {
         let id: String
         let name: String
         let sortKey: (Int, Int)
-        let questions: [Question]
+        let questions: [QuestionInfo]
     }
 
     private struct ReadingGroup: Identifiable {
@@ -157,29 +152,15 @@ struct TopicModulesView: View {
         let name: String
         let sortKey: Int
         let modules: [ModuleGroup]
-        let allQuestions: [Question]
+        let allQuestions: [QuestionInfo]
     }
 
-    private var topicQuestions: [Question] {
-        allQuestions.filter { $0.level == selectedLevel && $0.topicName == topic.rawValue }
+    private var topicQuestions: [QuestionInfo] {
+        bank.level(selectedLevel).infos(in: topic)
     }
 
-    private var progressByID: [String: QuestionProgress] {
-        Dictionary(progress.map { ($0.questionID, $0) }, uniquingKeysWith: { a, _ in a })
-    }
-
-    private func matchesFilter(_ q: Question, _ f: SessionBuilder.Filter) -> Bool {
-        let p = progressByID[q.id]
-        switch f {
-        case .all: return true
-        case .unanswered: return (p?.timesAnswered ?? 0) == 0
-        case .incorrect: return p?.needsReview == true
-        case .bookmarked: return p?.isBookmarked == true
-        }
-    }
-
-    private func filterCount(_ f: SessionBuilder.Filter) -> Int {
-        topicQuestions.filter { matchesFilter($0, f) }.count
+    private func filterCount(_ f: SessionBuilder.Filter, _ map: [String: ProgressInfo]) -> Int {
+        topicQuestions.filter { f.matches(map[$0.id]) }.count
     }
 
     private var readingGroups: [ReadingGroup] {
@@ -209,33 +190,32 @@ struct TopicModulesView: View {
         }.sorted { $0.sortKey < $1.sortKey }
     }
 
-    private var allModuleIDs: Set<String> {
-        Set(readingGroups.flatMap { $0.modules.map(\.id) })
-    }
-
-    private var activePool: [Question] {
+    private func matchingPool(in readingGroups: [ReadingGroup], _ map: [String: ProgressInfo]) -> [QuestionInfo] {
         let base = selectedModuleIDs.isEmpty
             ? topicQuestions
             : readingGroups.flatMap(\.modules)
                 .filter { selectedModuleIDs.contains($0.id) }
                 .flatMap(\.questions)
-        return base.filter { matchesFilter($0, filter) }
-    }
-
-    private var effectiveLaunchCount: Int {
-        sessionLength == 0 ? activePool.count : min(sessionLength, activePool.count)
+        return base.filter { filter.matches(map[$0.id]) }
     }
 
     var body: some View {
+        // Computed once per render; every row and button below reads these.
+        let map = study.level(selectedLevel).progress
+        let readingGroups = readingGroups
+        let allModuleIDs = Set(readingGroups.flatMap { $0.modules.map(\.id) })
+        let activePool = matchingPool(in: readingGroups, map)
+        let effectiveLaunchCount = sessionLength == 0 ? activePool.count : min(sessionLength, activePool.count)
+
         VStack(spacing: 0) {
             // Top Live Filter Bar
             VStack(spacing: 0) {
                 ScrollView(.horizontal, showsIndicators: false) {
                     HStack(spacing: 8) {
-                        filterChip("All", count: filterCount(.all), tag: .all)
-                        filterChip("Unanswered", count: filterCount(.unanswered), tag: .unanswered)
-                        filterChip("Incorrect", count: filterCount(.incorrect), tag: .incorrect)
-                        filterChip("Bookmarked", count: filterCount(.bookmarked), tag: .bookmarked)
+                        filterChip("All", count: filterCount(.all, map), tag: .all)
+                        filterChip("Unanswered", count: filterCount(.unanswered, map), tag: .unanswered)
+                        filterChip("Incorrect", count: filterCount(.incorrect, map), tag: .incorrect)
+                        filterChip("Bookmarked", count: filterCount(.bookmarked, map), tag: .bookmarked)
                     }
                     .padding(.horizontal)
                     .padding(.vertical, 10)
@@ -251,12 +231,12 @@ struct TopicModulesView: View {
                     let selectedInReading = readingModIDs.intersection(selectedModuleIDs)
                     let allSelected = !readingModIDs.isEmpty && selectedInReading.count == readingModIDs.count
                     let someSelected = !selectedInReading.isEmpty && !allSelected
-                    let readingAvail = reading.allQuestions.filter { matchesFilter($0, filter) }.count
+                    let readingAvail = reading.allQuestions.filter { filter.matches(map[$0.id]) }.count
 
                     Section {
                         ForEach(reading.modules) { mod in
-                            let st = stats(for: mod.questions)
-                            let avail = mod.questions.filter { matchesFilter($0, filter) }.count
+                            let st = stats(for: mod.questions, map)
+                            let avail = mod.questions.filter { filter.matches(map[$0.id]) }.count
                             let isSelected = selectedModuleIDs.contains(mod.id)
 
                             Button {
@@ -303,6 +283,7 @@ struct TopicModulesView: View {
                             }
                             .buttonStyle(.plain)
                         }
+                        .listRowBackground(Color.cardBackground)
                     } header: {
                         HStack(spacing: 8) {
                             Button {
@@ -430,7 +411,7 @@ struct TopicModulesView: View {
 
                 // Row 3: Full-width Start Quiz CTA
                 Button {
-                    launchQuiz()
+                    launchQuiz(from: activePool, readingGroups: readingGroups)
                 } label: {
                     HStack(spacing: 6) {
                         Image(systemName: "play.fill")
@@ -457,7 +438,7 @@ struct TopicModulesView: View {
         .scrollContentBackground(.hidden)
         .background(Color.screenBackground)
         .toolbar(.hidden, for: .tabBar)
-        .navigationTitle("\(topic.shortName) (\(topic.examWeight))")
+        .navigationTitle("\(topic.shortName) (\(topic.examWeight(level: selectedLevel)))")
         .toolbar {
             ToolbarItem(placement: .primaryAction) {
                 Button(selectedModuleIDs.count == allModuleIDs.count ? "Clear All" : "Select All") {
@@ -470,7 +451,7 @@ struct TopicModulesView: View {
             }
         }
         .onAppear {
-            if filterCount(.unanswered) == 0 { filter = .all }
+            if filterCount(.unanswered, map) == 0 { filter = .all }
         }
         .fullScreenCover(item: $activeSession) { session in
             NavigationStack {
@@ -505,7 +486,7 @@ struct TopicModulesView: View {
         .buttonStyle(.plain)
     }
 
-    private func launchQuiz() {
+    private func launchQuiz(from activePool: [QuestionInfo], readingGroups: [ReadingGroup]) {
         let pool = activePool.shuffled()
         guard !pool.isEmpty else { return }
         let chosen = sessionLength == 0 ? pool : Array(pool.prefix(sessionLength))
@@ -518,11 +499,10 @@ struct TopicModulesView: View {
         } else {
             title = "\(topic.shortName) (\(selectedModuleIDs.count) mod)"
         }
-        activeSession = QuizSession(title: title, questions: chosen)
+        activeSession = QuizSession(title: title, questions: bank.level(selectedLevel).questions(for: chosen))
     }
 
-    private func stats(for qs: [Question]) -> (total: Int, answered: Int, attempts: Int, accuracy: Double) {
-        let map = progressByID
+    private func stats(for qs: [QuestionInfo], _ map: [String: ProgressInfo]) -> (total: Int, answered: Int, attempts: Int, accuracy: Double) {
         var answered = 0, attempts = 0, correct = 0
         for q in qs {
             if let p = map[q.id] {

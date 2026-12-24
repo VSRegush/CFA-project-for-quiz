@@ -229,14 +229,14 @@ final class QuizViewModel {
         quiz.updatedAt = .now
         quiz.elapsedSeconds = elapsedSeconds
         quiz.completedAt = completedAt
-        try? service.context.save()
+        try? service.context.saveStudyChanges()
     }
 
     /// Discards the saved in-progress quiz record so it won't appear under In-Progress Quizzes.
     func discardSavedQuiz(using service: StudyService) {
         guard let quiz = savedQuiz, !quiz.isCompleted else { return }
         service.context.delete(quiz)
-        try? service.context.save()
+        try? service.context.saveStudyChanges()
         savedQuiz = nil
     }
 

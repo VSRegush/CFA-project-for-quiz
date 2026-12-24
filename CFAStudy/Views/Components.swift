@@ -17,6 +17,29 @@ extension Color {
     static let hairline = CFATheme.Colors.hairline
 }
 
+/// `.borderedProminent` always draws a white label, which is hard to read on the
+/// light accent colors of the dark themes. This keeps its look but uses `onBrand`.
+struct BrandProminentButtonStyle: PrimitiveButtonStyle {
+    func makeBody(configuration: Configuration) -> some View {
+        Button(role: configuration.role, action: configuration.trigger) {
+            BrandLabel(label: configuration.label)
+        }
+        .buttonStyle(.borderedProminent)
+    }
+
+    private struct BrandLabel<Label: View>: View {
+        @Environment(\.isEnabled) private var isEnabled
+        let label: Label
+        var body: some View {
+            label.foregroundStyle(isEnabled ? CFATheme.Colors.onBrand : .secondary)
+        }
+    }
+}
+
+extension PrimitiveButtonStyle where Self == BrandProminentButtonStyle {
+    static var brandProminent: BrandProminentButtonStyle { BrandProminentButtonStyle() }
+}
+
 /// A practice session to present full screen (new or resumed from a SavedQuiz).
 struct QuizSession: Identifiable {
     let id = UUID()
@@ -27,26 +50,29 @@ struct QuizSession: Identifiable {
 
 /// Helpers that pick questions for a session.
 enum SessionBuilder {
-    enum Filter { case all, unanswered, incorrect, bookmarked }
+    enum Filter {
+        case all, unanswered, incorrect, bookmarked
 
-    static func questions(from pool: [Question], progress: [QuestionProgress],
-                          filter: Filter, limit: Int?) -> [Question] {
-        let byID = Dictionary(progress.map { ($0.questionID, $0) }, uniquingKeysWith: { a, _ in a })
-        let filtered = pool.filter { q in
-            let p = byID[q.id]
-            switch filter {
+        func matches(_ p: ProgressInfo?) -> Bool {
+            switch self {
             case .all: return true
             case .unanswered: return (p?.timesAnswered ?? 0) == 0
             case .incorrect: return p?.needsReview == true
             case .bookmarked: return p?.isBookmarked == true
             }
-        }.shuffled()
+        }
+    }
+
+    static func questions(from pool: [QuestionInfo], progress: [String: ProgressInfo],
+                          filter: Filter, limit: Int?) -> [QuestionInfo] {
+        let filtered = pool.filter { filter.matches(progress[$0.id]) }.shuffled()
         if let limit { return Array(filtered.prefix(limit)) }
         return filtered
     }
 
     /// "Continue studying": a mix of questions to review and new questions.
-    static func smartSession(from pool: [Question], progress: [QuestionProgress], size: Int = 20) -> [Question] {
+    static func smartSession(from pool: [QuestionInfo], progress: [String: ProgressInfo],
+                             size: Int = 20) -> [QuestionInfo] {
         let review = questions(from: pool, progress: progress, filter: .incorrect, limit: size / 4)
         let reviewIDs = Set(review.map(\.id))
         var result = review

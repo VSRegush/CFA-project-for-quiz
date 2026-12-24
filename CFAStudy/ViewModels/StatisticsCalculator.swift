@@ -1,7 +1,7 @@
 import Foundation
 
 /// Performance numbers for one topic (or for everything).
-struct TopicStats: Identifiable {
+struct TopicStats: Identifiable, Sendable {
     let topic: Topic?
     var totalQuestions = 0
     /// Questions answered at least once.
@@ -26,14 +26,12 @@ struct TopicStats: Identifiable {
 /// Turns raw questions + progress records into statistics for the UI.
 enum StatisticsCalculator {
 
-    static func topicStats(questions: [Question], progress: [QuestionProgress]) -> [TopicStats] {
+    static func topicStats(questions: [QuestionInfo], progress: [String: ProgressInfo]) -> [TopicStats] {
         var stats = Dictionary(uniqueKeysWithValues: Topic.allCases.map { ($0, TopicStats(topic: $0)) })
-        let progressByID = Dictionary(progress.map { ($0.questionID, $0) },
-                                      uniquingKeysWith: { first, _ in first })
         for q in questions {
             guard let topic = q.topic else { continue }
             stats[topic]?.totalQuestions += 1
-            guard let p = progressByID[q.id] else { continue }
+            guard let p = progress[q.id] else { continue }
             if p.timesAnswered > 0 { stats[topic]?.answeredQuestions += 1 }
             if p.lastAnswerCorrect == true { stats[topic]?.masteredQuestions += 1 }
             stats[topic]?.attempts += p.timesAnswered
@@ -56,35 +54,41 @@ enum StatisticsCalculator {
         }
     }
 
+    struct DayCount: Sendable {
+        var count = 0
+        var correct = 0
+    }
+
+    /// Groups answers by calendar day.
+    static func dayCounts(_ answers: [(date: Date, isCorrect: Bool)],
+                          calendar: Calendar = .current) -> [Date: DayCount] {
+        answers.reduce(into: [:]) { days, answer in
+            let day = calendar.startOfDay(for: answer.date)
+            days[day, default: DayCount()].count += 1
+            if answer.isCorrect { days[day]?.correct += 1 }
+        }
+    }
+
     /// Number of answers per day for the last `days` days (oldest first).
-    static func dailyActivity(records: [AnswerRecord], days: Int = 14,
+    static func dailyActivity(_ dayCounts: [Date: DayCount], days: Int = 14,
                               calendar: Calendar = .current) -> [(date: Date, count: Int, correct: Int)] {
         let today = calendar.startOfDay(for: .now)
-        var buckets: [Date: (Int, Int)] = [:]
-        for r in records {
-            let d = calendar.startOfDay(for: r.date)
-            var b = buckets[d] ?? (0, 0)
-            b.0 += 1
-            if r.isCorrect { b.1 += 1 }
-            buckets[d] = b
-        }
         return (0..<days).reversed().compactMap { offset in
             guard let d = calendar.date(byAdding: .day, value: -offset, to: today) else { return nil }
-            let b = buckets[d] ?? (0, 0)
-            return (d, b.0, b.1)
+            let b = dayCounts[d] ?? DayCount()
+            return (d, b.count, b.correct)
         }
     }
 
     /// Consecutive days (ending today or yesterday) with at least one answer.
-    static func streak(records: [AnswerRecord], calendar: Calendar = .current) -> Int {
-        let days = Set(records.map { calendar.startOfDay(for: $0.date) })
+    static func streak(_ dayCounts: [Date: DayCount], calendar: Calendar = .current) -> Int {
         var day = calendar.startOfDay(for: .now)
-        if !days.contains(day) {
-            guard let y = calendar.date(byAdding: .day, value: -1, to: day), days.contains(y) else { return 0 }
+        if dayCounts[day] == nil {
+            guard let y = calendar.date(byAdding: .day, value: -1, to: day), dayCounts[y] != nil else { return 0 }
             day = y
         }
         var count = 0
-        while days.contains(day) {
+        while dayCounts[day] != nil {
             count += 1
             guard let prev = calendar.date(byAdding: .day, value: -1, to: day) else { break }
             day = prev
@@ -93,13 +97,13 @@ enum StatisticsCalculator {
     }
 
     /// Exam-Weighted Readiness Score: weights each attempted topic's accuracy
-    /// by its official CFA Level I exam weight midpoint.
-    static func weightedReadiness(topics: [TopicStats]) -> Double? {
+    /// by the exam weight midpoint for the given CFA level.
+    static func weightedReadiness(topics: [TopicStats], level: Int) -> Double? {
         var weightedSum = 0.0
         var totalWeight = 0.0
         for t in topics {
             guard let topic = t.topic, t.attempts > 0 else { continue }
-            let w = topic.examWeightMidpoint
+            let w = topic.examWeightMidpoint(level: level)
             weightedSum += t.accuracy * w
             totalWeight += w
         }
@@ -109,16 +113,16 @@ enum StatisticsCalculator {
 
     /// Estimated exam-score gain if this topic is lifted from its current accuracy to 80%.
     /// Topics with high exam weight and low accuracy rank highest.
-    static func priorityScoreGain(for stat: TopicStats) -> Double {
+    static func priorityScoreGain(for stat: TopicStats, level: Int) -> Double {
         guard let topic = stat.topic else { return 0 }
         let baseline = stat.attempts == 0 ? 0.50 : stat.accuracy
-        return max(0, 0.80 - baseline) * topic.examWeightMidpoint
+        return max(0, 0.80 - baseline) * topic.examWeightMidpoint(level: level)
     }
 
     /// Returns the highest-impact topic to drill next (high exam weight + lowest accuracy).
-    static func weakestHighWeightTopic(in topics: [TopicStats]) -> TopicStats? {
+    static func weakestHighWeightTopic(in topics: [TopicStats], level: Int) -> TopicStats? {
         topics
             .filter { $0.totalQuestions > 0 && $0.topic != nil }
-            .max { priorityScoreGain(for: $0) < priorityScoreGain(for: $1) }
+            .max { priorityScoreGain(for: $0, level: level) < priorityScoreGain(for: $1, level: level) }
     }
 }

@@ -37,10 +37,45 @@ enum AppSection: String, CaseIterable, Identifiable {
     }
 }
 
+/// Shows one section and keeps the ones already visited alive behind it, so going back
+/// to a section is instant (the same way the iPhone tab bar works).
+struct SectionDeck: View {
+    let selection: AppSection
+    let level: Int
+
+    /// Level each section was last shown at; sections of another level are dropped.
+    @State private var visited: [AppSection: Int] = [:]
+
+    var body: some View {
+        ZStack {
+            ForEach(AppSection.allCases) { section in
+                let isActive = section == selection
+                if isActive || visited[section] == level {
+                    SectionHost(section: section)
+                        .id(level)
+                        .opacity(isActive ? 1 : 0)
+                        .allowsHitTesting(isActive)
+                        .accessibilityHidden(!isActive)
+                        .zIndex(isActive ? 1 : 0)
+                }
+            }
+        }
+        .onChange(of: selection) { old, _ in visited[old] = level }
+    }
+}
+
+/// Separate view with a single value, so SwiftUI skips it when only the selection changes.
+private struct SectionHost: View {
+    let section: AppSection
+    var body: some View { NavigationStack { section.content } }
+}
+
 /// Tab bar on iPhone, sidebar on iPad (adaptive layout).
 struct RootView: View {
     @Environment(\.horizontalSizeClass) private var sizeClass
     @Environment(\.modelContext) private var context
+    @Environment(QuestionBank.self) private var bank
+    @Environment(StudyData.self) private var study
     @AppStorage(CFATheme.PrefKeys.hasExamDate) private var hasExamDate = false
     @AppStorage(CFATheme.PrefKeys.examDateEpoch) private var examDateEpoch: Double = 0
     @AppStorage(CFATheme.PrefKeys.appTheme) private var appThemeRaw = AppTheme.system.rawValue
@@ -78,8 +113,7 @@ struct RootView: View {
 
                             Divider()
 
-                            NavigationStack { (selection ?? .dashboard).content }
-                                .id("\(selection?.rawValue ?? "")-\(selectedLevel)")
+                            SectionDeck(selection: selection ?? .dashboard, level: selectedLevel)
                                 .frame(maxWidth: .infinity, maxHeight: .infinity)
                         }
 
@@ -119,10 +153,47 @@ struct RootView: View {
                 }
                 .background(Color.cardBackground)
             } else {
-                TabView {
-                    ForEach(AppSection.allCases) { section in
-                        NavigationStack { section.content }
-                            .tabItem { Label(section.title, systemImage: section.systemImage) }
+                VStack(spacing: 0) {
+                    // Compact iPhone top bar with quick Level I / Level II switcher
+                    HStack(spacing: 10) {
+                        Text("CFA Study")
+                            .font(.subheadline.weight(.bold))
+                        Spacer()
+                        HStack(spacing: 3) {
+                            ForEach([1, 2], id: \.self) { lvl in
+                                let active = selectedLevel == lvl
+                                Button {
+                                    withAnimation(.easeInOut(duration: 0.15)) {
+                                        selectedLevel = lvl
+                                    }
+                                } label: {
+                                    Text(lvl == 1 ? "Level I" : "Level II")
+                                        .font(.caption.weight(.semibold))
+                                        .foregroundStyle(active ? CFATheme.Colors.onBrand : .secondary)
+                                        .padding(.horizontal, 12)
+                                        .padding(.vertical, 5)
+                                        .background(
+                                            active ? Color.brand : Color.clear,
+                                            in: RoundedRectangle(cornerRadius: 7, style: .continuous)
+                                        )
+                                }
+                                .buttonStyle(.plain)
+                            }
+                        }
+                        .padding(3)
+                        .background(Color.elevatedSurface, in: RoundedRectangle(cornerRadius: 9, style: .continuous))
+                    }
+                    .padding(.horizontal, 16)
+                    .padding(.vertical, 8)
+                    .background(Color.cardBackground)
+                    Divider()
+
+                    TabView {
+                        ForEach(AppSection.allCases) { section in
+                            NavigationStack { section.content }
+                                .id("\(section.rawValue)-\(selectedLevel)")
+                                .tabItem { Label(section.title, systemImage: section.systemImage) }
+                        }
                     }
                 }
             }
@@ -354,10 +425,17 @@ struct RootView: View {
 
     /// Imports Resources/questions.json on first launch (or when it changes).
     private func loadBundledQuestions() async {
-        isLoading = true
+        isLoading = bank.totalCount == 0
         defer { isLoading = false }
         do {
-            try QuestionImporter.importBundledQuestionsIfNeeded(into: context)
+            // Hashing and decoding ~7 MB of JSON stays off the main thread.
+            let pending = try await Task.detached(priority: .userInitiated) {
+                try QuestionImporter.pendingBundledImport()
+            }.value
+            guard let pending else { return }
+            try QuestionImporter.save(pending, into: context)
+            bank.reload()
+            study.refreshNow()
         } catch {
             loadError = error.localizedDescription
         }
@@ -365,6 +443,12 @@ struct RootView: View {
 }
 
 #Preview {
+    let container = try! ModelContainer(
+        for: Question.self, QuestionProgress.self, AnswerRecord.self, SavedQuiz.self,
+        configurations: ModelConfiguration(isStoredInMemoryOnly: true))
+    let bank = QuestionBank(context: container.mainContext)
     RootView()
-        .modelContainer(for: [Question.self, QuestionProgress.self, AnswerRecord.self, SavedQuiz.self], inMemory: true)
+        .environment(bank)
+        .environment(StudyData(container: container, bank: bank))
+        .modelContainer(container)
 }

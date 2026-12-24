@@ -17,6 +17,16 @@ struct CFAStudyApp: App {
         }
     }()
 
+    /// Lives above RootView so switching theme (which rebuilds RootView) keeps it loaded.
+    @State private var bank: QuestionBank
+    @State private var study: StudyData
+
+    init() {
+        let bank = QuestionBank(context: container.mainContext)
+        _bank = State(initialValue: bank)
+        _study = State(initialValue: StudyData(container: container, bank: bank))
+    }
+
     private var activeTheme: AppTheme {
         AppTheme(rawValue: appThemeRaw) ?? .system
     }
@@ -25,6 +35,8 @@ struct CFAStudyApp: App {
         WindowGroup {
             RootView()
                 .id(appThemeRaw)
+                .environment(bank)
+                .environment(study)
                 .tint(CFATheme.Colors.brandPrimary)
                 .foregroundColor(activeTheme == .ryujinscales ? CFATheme.Colors.hex(0xFFE4BC) : nil)
                 .preferredColorScheme(activeTheme.preferredColorScheme)

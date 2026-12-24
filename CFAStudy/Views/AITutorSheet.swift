@@ -111,7 +111,7 @@ struct AITutorPanel: View {
                                         .font(.callout)
                                         .padding(10)
                                         .background(Color.brand, in: RoundedRectangle(cornerRadius: 12))
-                                        .foregroundStyle(.white)
+                                        .foregroundStyle(CFATheme.Colors.onBrand)
                                 } else {
                                     SelectableText(
                                         text: msg.text,
@@ -191,7 +191,7 @@ struct AITutorPanel: View {
                     showKeyEditor = false
                     errorMessage = nil
                 }
-                .buttonStyle(.borderedProminent)
+                .buttonStyle(.brandProminent)
                 .controlSize(.small)
                 .disabled(quickAPIKey.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty)
             }

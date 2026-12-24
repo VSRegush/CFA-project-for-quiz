@@ -1,6 +1,6 @@
 import SwiftUI
 
-/// The 10 topic areas of the CFA Level I curriculum.
+/// The 10 topic areas of the CFA Level I and Level II curricula.
 ///
 /// The raw value is the full topic name used in questions.json / CSV files.
 enum Topic: String, CaseIterable, Identifiable, Codable {
@@ -49,8 +49,11 @@ enum Topic: String, CaseIterable, Identifiable, Codable {
         }
     }
 
-    /// Approximate Level I exam weight (CFA Institute ranges).
-    var examWeight: String {
+    /// Exam weight range published by CFA Institute for the given level (1 or 2).
+    func examWeight(level: Int) -> String {
+        if level == 2 {
+            return isHighWeight(level: 2) ? "10–15%" : "5–10%"
+        }
         switch self {
         case .ethics: return "15–20%"
         case .quantitative: return "6–9%"
@@ -65,8 +68,20 @@ enum Topic: String, CaseIterable, Identifiable, Codable {
         }
     }
 
-    /// Numeric midpoint weight (sums to 1.00) used for Exam-Weighted Readiness Score.
-    var examWeightMidpoint: Double {
+    /// Topics that carry the largest share of the exam at the given level.
+    func isHighWeight(level: Int) -> Bool {
+        switch self {
+        case .ethics, .financialStatementAnalysis, .equity, .fixedIncome: return true
+        case .portfolioManagement: return level == 2
+        default: return false
+        }
+    }
+
+    /// Numeric midpoint weight (sums to about 1.00 per level) used for the Exam-Weighted Readiness Score.
+    func examWeightMidpoint(level: Int) -> Double {
+        if level == 2 {
+            return isHighWeight(level: 2) ? 0.125 : 0.075
+        }
         switch self {
         case .ethics: return 0.175
         case .financialStatementAnalysis: return 0.125
@@ -84,6 +99,8 @@ enum Topic: String, CaseIterable, Identifiable, Codable {
     /// Converts a topic name from an imported file into a `Topic`.
     /// Accepts the full name as well as common abbreviations ("FSA", "Quant", ...).
     static func from(_ text: String) -> Topic? {
+        // Fast path: stored questions always use the exact full name.
+        if let exact = Topic(rawValue: text) { return exact }
         let key = text.trimmingCharacters(in: .whitespacesAndNewlines).lowercased()
         if let exact = Topic.allCases.first(where: { $0.rawValue.lowercased() == key }) {
             return exact

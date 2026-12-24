@@ -6,8 +6,8 @@ import UniformTypeIdentifiers
 /// OpenAI Tutor configuration with live status badge, and Reset Progress.
 struct SettingsView: View {
     @Environment(\.modelContext) private var context
-    @Query private var questions: [Question]
-    @Query private var progress: [QuestionProgress]
+    @Environment(QuestionBank.self) private var bank
+    @Environment(StudyData.self) private var study
 
     @AppStorage(CFATheme.PrefKeys.selectedLevel) private var selectedLevel = 1
     @AppStorage(CFATheme.PrefKeys.useSerifReading) private var useSerifReading = false
@@ -65,6 +65,7 @@ struct SettingsView: View {
                     .buttonStyle(.plain)
                 }
             }
+            .listRowBackground(Color.cardBackground)
 
             Section("Exam Profile & Reading") {
                 Toggle("Set CFA Exam Date", isOn: $hasExamDate)
@@ -77,6 +78,7 @@ struct SettingsView: View {
                     Text("New York (Serif)").tag(true)
                 }
             }
+            .listRowBackground(Color.cardBackground)
 
             Section("CFA Exam Level") {
                 Picker("Active Curriculum", selection: $selectedLevel) {
@@ -85,15 +87,16 @@ struct SettingsView: View {
                 }
                 .pickerStyle(.segmented)
 
-                let l1Count = questions.filter { $0.level == 1 }.count
-                let l2Count = questions.filter { $0.level == 2 }.count
+                let l1Count = bank.level(1).questions.count
+                let l2Count = bank.level(2).questions.count
                 LabeledContent("Level I Questions", value: "\(l1Count)")
                 LabeledContent("Level II Questions", value: "\(l2Count)")
             }
+            .listRowBackground(Color.cardBackground)
 
             Section("Question Bank") {
-                LabeledContent("Total Questions Loaded", value: "\(questions.count)")
-                LabeledContent("Questions Studied", value: "\(progress.filter { $0.timesAnswered > 0 }.count)")
+                LabeledContent("Total Questions Loaded", value: "\(bank.totalCount)")
+                LabeledContent("Questions Studied", value: "\(study.studiedCount)")
 
                 Button {
                     showingImporter = true
@@ -104,6 +107,8 @@ struct SettingsView: View {
                 Button {
                     do {
                         if let res = try QuestionImporter.importBundledQuestionsIfNeeded(into: context, force: true) {
+                            bank.reload()
+                            study.refreshNow()
                             statusMessage = "Bundled bank synced: \(res.message)"
                         } else {
                             statusMessage = "No bundled questions.json found."
@@ -115,6 +120,7 @@ struct SettingsView: View {
                     Label("Reload Bundled Question Bank", systemImage: "arrow.clockwise")
                 }
             }
+            .listRowBackground(Color.cardBackground)
 
             Section {
                 HStack {
@@ -148,6 +154,7 @@ struct SettingsView: View {
             } header: {
                 Text("AI Tutor (OpenAI)")
             }
+            .listRowBackground(Color.cardBackground)
 
             Section("Danger Zone") {
                 Button(role: .destructive) {
@@ -156,6 +163,7 @@ struct SettingsView: View {
                     Label("Reset All Study Progress", systemImage: "trash")
                 }
             }
+            .listRowBackground(Color.cardBackground)
         }
         .scrollContentBackground(.hidden)
         .background(Color.screenBackground)
@@ -172,6 +180,8 @@ struct SettingsView: View {
                 do {
                     let dtos = try QuestionImporter.decodeFile(at: url)
                     let res = try QuestionImporter.upsert(dtos, into: context)
+                    bank.reload()
+                    study.refreshNow()
                     statusMessage = "Imported \(url.lastPathComponent): \(res.message)"
                 } catch {
                     statusMessage = "Import failed: \(error.localizedDescription)"

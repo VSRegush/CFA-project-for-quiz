@@ -38,7 +38,7 @@ struct StudyService {
         context.insert(AnswerRecord(questionID: question.id,
                                     topicName: question.topicName,
                                     isCorrect: isCorrect))
-        try? context.save()
+        try? context.saveStudyChanges()
         return isCorrect
     }
 
@@ -52,7 +52,27 @@ struct StudyService {
     func toggleBookmark(_ question: Question) {
         let p = progress(for: question)
         p.isBookmarked.toggle()
-        try? context.save()
+        try? context.saveStudyChanges()
+    }
+
+    func savedQuiz(id: UUID) -> SavedQuiz? {
+        var descriptor = FetchDescriptor<SavedQuiz>(predicate: #Predicate { $0.id == id })
+        descriptor.fetchLimit = 1
+        return try? context.fetch(descriptor).first
+    }
+
+    /// The questions and saved answers needed to resume or review a quiz.
+    @MainActor
+    func session(for quiz: SavedQuizInfo, in level: QuestionBank.Level) -> QuizSession? {
+        guard let saved = savedQuiz(id: quiz.id) else { return nil }
+        let ordered = level.questions(for: saved.questionIDs)
+        return ordered.isEmpty ? nil : QuizSession(title: saved.title, questions: ordered, savedQuiz: saved)
+    }
+
+    func deleteSavedQuiz(id: UUID) {
+        guard let quiz = savedQuiz(id: id) else { return }
+        context.delete(quiz)
+        try? context.saveStudyChanges()
     }
 
     /// Deletes all study progress and saved quizzes (questions are kept).
@@ -60,6 +80,6 @@ struct StudyService {
         try context.delete(model: QuestionProgress.self)
         try context.delete(model: AnswerRecord.self)
         try context.delete(model: SavedQuiz.self)
-        try context.save()
+        try context.saveStudyChanges()
     }
 }

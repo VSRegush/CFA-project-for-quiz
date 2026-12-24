@@ -101,4 +101,19 @@ final class CFAStudyTests: XCTestCase {
         XCTAssertTrue(resumed.allAnswered)
         XCTAssertNotNil(resumed.completedAt)
     }
+
+    func testExamWeightsDependOnLevel() {
+        XCTAssertEqual(Topic.ethics.examWeight(level: 1), "15–20%")
+        XCTAssertEqual(Topic.ethics.examWeight(level: 2), "10–15%")
+        XCTAssertEqual(Topic.portfolioManagement.examWeight(level: 2), "10–15%")
+        XCTAssertEqual(Topic.derivatives.examWeight(level: 2), "5–10%")
+        let level2Total = Topic.allCases.reduce(0) { $0 + $1.examWeightMidpoint(level: 2) }
+        XCTAssertEqual(level2Total, 1.0, accuracy: 0.0001)
+
+        // The same accuracies give a different readiness score at each level.
+        let stats = [TopicStats(topic: .ethics, totalQuestions: 1, attempts: 1, correctAttempts: 1),
+                     TopicStats(topic: .quantitative, totalQuestions: 1, attempts: 1, correctAttempts: 0)]
+        XCTAssertEqual(StatisticsCalculator.weightedReadiness(topics: stats, level: 1)!, 0.70, accuracy: 0.0001)
+        XCTAssertEqual(StatisticsCalculator.weightedReadiness(topics: stats, level: 2)!, 0.625, accuracy: 0.0001)
+    }
 }

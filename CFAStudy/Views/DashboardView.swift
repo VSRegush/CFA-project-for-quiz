@@ -6,118 +6,22 @@ import SwiftData
 struct DashboardView: View {
     @Environment(\.modelContext) private var context
     @Environment(\.horizontalSizeClass) private var sizeClass
-    @Query private var allQuestions: [Question]
-    @Query private var allProgress: [QuestionProgress]
-    @Query private var allRecords: [AnswerRecord]
-    @Query(sort: \SavedQuiz.updatedAt, order: .reverse) private var allSavedQuizzes: [SavedQuiz]
+    @Environment(QuestionBank.self) private var bank
+    @Environment(StudyData.self) private var study
 
     @AppStorage(CFATheme.PrefKeys.selectedLevel) private var selectedLevel = 1
     @AppStorage(CFATheme.PrefKeys.hasExamDate) private var hasExamDate = false
     @AppStorage(CFATheme.PrefKeys.examDateEpoch) private var examDateEpoch: Double = 0
 
-    private var questions: [Question] {
-        allQuestions.filter { $0.level == selectedLevel }
-    }
+    private var level: QuestionBank.Level { bank.level(selectedLevel) }
 
-    private var levelQuestionIDs: Set<String> {
-        Set(questions.map(\.id))
-    }
-
-    private var progress: [QuestionProgress] {
-        let ids = levelQuestionIDs
-        return allProgress.filter { ids.contains($0.questionID) }
-    }
-
-    private var records: [AnswerRecord] {
-        let ids = levelQuestionIDs
-        return allRecords.filter { ids.contains($0.questionID) }
-    }
-
-    private var savedQuizzes: [SavedQuiz] {
-        let ids = levelQuestionIDs
-        return allSavedQuizzes.filter { quiz in
-            guard let first = quiz.questionIDs.first else { return false }
-            return ids.contains(first)
-        }
-    }
+    private var snapshot: StudyData.Level { study.level(selectedLevel) }
 
     @State private var activeSession: QuizSession?
     @State private var flashcardSession: QuizSession?
     @State private var showSessionBuilder = false
     @State private var useTwoColumns = false
     @State private var isCompactWidth = false
-    @State private var snapshot = DashboardSnapshot.empty
-
-    private struct DashboardSnapshot {
-        var topicStats: [TopicStats] = []
-        var overall: TopicStats = StatisticsCalculator.overall([])
-        var weightedReadiness: Double? = nil
-        var streakDays: Int = 0
-        var dueCardsCount: Int = 0
-        var weakestTopic: TopicStats? = nil
-        var inProgressQuizzes: [(quiz: SavedQuiz, correct: Int)] = []
-        var completedQuizzes: [(quiz: SavedQuiz, correct: Int)] = []
-
-        static let empty = DashboardSnapshot()
-    }
-
-    private var dataSignature: Int {
-        var h = Hasher()
-        h.combine(selectedLevel)
-        h.combine(allQuestions.count)
-        h.combine(allProgress.count)
-        h.combine(allRecords.count)
-        h.combine(allSavedQuizzes.count)
-        for p in progress {
-            h.combine(p.timesAnswered)
-            h.combine(p.timesCorrect)
-            h.combine(p.isBookmarked)
-            h.combine(p.needsReview)
-        }
-        for q in savedQuizzes {
-            h.combine(q.id)
-            h.combine(q.updatedAt)
-            h.combine(q.completedAt)
-            h.combine(q.elapsedSeconds)
-        }
-        return h.finalize()
-    }
-
-    private func rebuildSnapshot() {
-        let stats = StatisticsCalculator.topicStats(questions: questions, progress: progress)
-        let overall = StatisticsCalculator.overall(stats)
-        let weighted = StatisticsCalculator.weightedReadiness(topics: stats)
-        let streak = StatisticsCalculator.streak(records: records)
-        let now = Date.now
-        let due = progress.filter { ($0.fsrsDueDate ?? .distantFuture) <= now }.count
-        let weakest = StatisticsCalculator.weakestHighWeightTopic(in: stats)
-
-        let byID = Dictionary(questions.map { ($0.id, $0) }, uniquingKeysWith: { first, _ in first })
-        func correctCount(_ quiz: SavedQuiz) -> Int {
-            quiz.submittedAnswers.reduce(0) { acc, pair in
-                acc + (byID[pair.key]?.correctIndex == pair.value ? 1 : 0)
-            }
-        }
-
-        let inProg = savedQuizzes
-            .filter { !$0.isCompleted && !$0.questionIDs.isEmpty }
-            .map { ($0, correctCount($0)) }
-        let comp = savedQuizzes
-            .filter { $0.isCompleted && !$0.questionIDs.isEmpty }
-            .prefix(5)
-            .map { ($0, correctCount($0)) }
-
-        snapshot = DashboardSnapshot(
-            topicStats: stats,
-            overall: overall,
-            weightedReadiness: weighted,
-            streakDays: streak,
-            dueCardsCount: due,
-            weakestTopic: weakest,
-            inProgressQuizzes: inProg,
-            completedQuizzes: comp
-        )
-    }
 
     private var daysUntilExam: Int? {
         guard hasExamDate, examDateEpoch > 0 else { return nil }
@@ -128,6 +32,7 @@ struct DashboardView: View {
     }
 
     var body: some View {
+        let streakDays = StatisticsCalculator.streak(snapshot.days)
         ScrollView {
             VStack(alignment: .leading, spacing: isCompactWidth ? 12 : 16) {
                 // Header aligned flush with the cards below + Duolingo-style top-right streak
@@ -142,24 +47,24 @@ struct DashboardView: View {
                     HStack(spacing: 5) {
                         Image(systemName: "flame.fill")
                             .font(.subheadline.weight(.bold))
-                            .foregroundStyle(snapshot.streakDays > 0 ? Color.warning : .secondary)
-                        Text("\(snapshot.streakDays)")
+                            .foregroundStyle(streakDays > 0 ? Color.warning : .secondary)
+                        Text("\(streakDays)")
                             .font(.subheadline.weight(.bold).monospacedDigit())
-                            .foregroundStyle(snapshot.streakDays > 0 ? Color.warning : .secondary)
+                            .foregroundStyle(streakDays > 0 ? Color.warning : .secondary)
                     }
                     .padding(.horizontal, 11)
                     .padding(.vertical, 5)
                     .background(
-                        snapshot.streakDays > 0 ? Color.warningTint : Color.elevatedSurface,
+                        streakDays > 0 ? Color.warningTint : Color.elevatedSurface,
                         in: Capsule()
                     )
                     .overlay(
                         Capsule().stroke(
-                            snapshot.streakDays > 0 ? Color.warning.opacity(0.45) : Color.hairline,
+                            streakDays > 0 ? Color.warning.opacity(0.45) : Color.hairline,
                             lineWidth: 1
                         )
                     )
-                    .help("\(snapshot.streakDays)-day study streak")
+                    .help("\(streakDays)-day study streak")
 
                     if let days = daysUntilExam {
                         Label("\(days)d", systemImage: "calendar")
@@ -218,13 +123,11 @@ struct DashboardView: View {
         } action: { newValue in
             if isCompactWidth != newValue { isCompactWidth = newValue }
         }
-        .onAppear { rebuildSnapshot() }
-        .onChange(of: dataSignature) { _, _ in rebuildSnapshot() }
         .background(Color.screenBackground)
         .navigationTitle("Study Dashboard")
         .toolbar(.hidden, for: .navigationBar)
         .sheet(isPresented: $showSessionBuilder) {
-            NewStudySessionSheet(questions: questions, progress: progress) { session in
+            NewStudySessionSheet(level: level, progress: snapshot.progress) { session in
                 showSessionBuilder = false
                 DispatchQueue.main.asyncAfter(deadline: .now() + 0.15) {
                     activeSession = session
@@ -301,10 +204,10 @@ struct DashboardView: View {
                      systemImage: "checkmark.seal.fill", tint: .correct)
 
             Button {
-                let qs = SessionBuilder.questions(from: questions, progress: progress,
+                let qs = SessionBuilder.questions(from: level.infos, progress: snapshot.progress,
                                                   filter: .incorrect, limit: nil)
                 if !qs.isEmpty {
-                    activeSession = QuizSession(title: "Review Incorrect", questions: qs)
+                    activeSession = QuizSession(title: "Review Incorrect", questions: level.questions(for: qs))
                 }
             } label: {
                 ZStack(alignment: .topTrailing) {
@@ -336,7 +239,7 @@ struct DashboardView: View {
                     .background(Color.warningTint, in: RoundedRectangle(cornerRadius: 10, style: .continuous))
 
                 VStack(alignment: .leading, spacing: 3) {
-                    Text("Highest-Impact Topic (\(topic.examWeight))")
+                    Text("Highest-Impact Topic (\(topic.examWeight(level: selectedLevel)))")
                         .font(.caption.weight(.semibold))
                         .foregroundStyle(.secondary)
                     Text(weak.attempts == 0
@@ -348,10 +251,10 @@ struct DashboardView: View {
                 Spacer()
 
                 Button("Drill 15") {
-                    let pool = questions.filter { $0.topicName == topic.rawValue }
-                    let qs = SessionBuilder.smartSession(from: pool, progress: progress, size: 15)
+                    let pool = level.infos(in: topic)
+                    let qs = SessionBuilder.smartSession(from: pool, progress: snapshot.progress, size: 15)
                     if !qs.isEmpty {
-                        activeSession = QuizSession(title: "\(topic.shortName) Drill", questions: qs)
+                        activeSession = QuizSession(title: "\(topic.shortName) Drill", questions: level.questions(for: qs))
                     }
                 }
                 .font(.caption.weight(.bold))
@@ -377,11 +280,10 @@ struct DashboardView: View {
                 .padding(.horizontal, 4)
 
             VStack(spacing: 10) {
-                ForEach(snapshot.inProgressQuizzes, id: \.quiz.id) { item in
-                    let quiz = item.quiz
-                    let total = quiz.questionIDs.count
-                    let answered = quiz.answeredCount
-                    let correct = item.correct
+                ForEach(snapshot.inProgressQuizzes) { quiz in
+                    let total = quiz.total
+                    let answered = quiz.answered
+                    let correct = quiz.correct
                     HStack(spacing: 12) {
                         VStack(alignment: .leading, spacing: 6) {
                             Text(quiz.title)
@@ -403,12 +305,12 @@ struct DashboardView: View {
                         Button("Resume") {
                             open(savedQuiz: quiz)
                         }
-                        .buttonStyle(.borderedProminent)
+                        .buttonStyle(.brandProminent)
                         .controlSize(.small)
 
                         Button(role: .destructive) {
-                            context.delete(quiz)
-                            try? context.save()
+                            StudyService(context: context).deleteSavedQuiz(id: quiz.id)
+                            study.refreshNow()
                         } label: {
                             Image(systemName: "trash")
                                 .font(.subheadline)
@@ -440,12 +342,12 @@ struct DashboardView: View {
             .frame(maxWidth: .infinity)
             .padding(.vertical, 14)
             .background(
-                questions.isEmpty ? Color.secondary.opacity(0.3) : Color.brand,
+                level.infos.isEmpty ? Color.secondary.opacity(0.3) : Color.brand,
                 in: RoundedRectangle(cornerRadius: CFATheme.Layout.controlRadius, style: .continuous)
             )
         }
         .buttonStyle(.plain)
-        .disabled(questions.isEmpty)
+        .disabled(level.infos.isEmpty)
     }
 
     private var recentCompletedSection: some View {
@@ -455,10 +357,10 @@ struct DashboardView: View {
                 .padding(.horizontal, 4)
 
             VStack(spacing: 0) {
-                ForEach(Array(snapshot.completedQuizzes.enumerated()), id: \.element.quiz.id) { idx, item in
-                    let quiz = item.quiz
-                    let total = quiz.questionIDs.count
-                    let correct = item.correct
+                let recent = snapshot.completedQuizzes.prefix(5)
+                ForEach(Array(recent.enumerated()), id: \.element.id) { idx, quiz in
+                    let total = quiz.total
+                    let correct = quiz.correct
                     let pct = total == 0 ? 0 : Int((Double(correct) / Double(total) * 100).rounded())
 
                     Button {
@@ -497,7 +399,7 @@ struct DashboardView: View {
                     }
                     .buttonStyle(.plain)
 
-                    if idx < snapshot.completedQuizzes.count - 1 {
+                    if idx < recent.count - 1 {
                         Divider().padding(.leading)
                     }
                 }
@@ -529,10 +431,10 @@ struct DashboardView: View {
                 ForEach(Array(snapshot.topicStats.enumerated()), id: \.element.id) { index, stat in
                     if let topic = stat.topic {
                         Button {
-                            let pool = questions.filter { $0.topicName == topic.rawValue }
-                            let qs = SessionBuilder.smartSession(from: pool, progress: progress, size: 20)
+                            let pool = level.infos(in: topic)
+                            let qs = SessionBuilder.smartSession(from: pool, progress: snapshot.progress, size: 20)
                             if !qs.isEmpty {
-                                activeSession = QuizSession(title: topic.shortName, questions: qs)
+                                activeSession = QuizSession(title: topic.shortName, questions: level.questions(for: qs))
                             }
                         } label: {
                             HStack(spacing: 12) {
@@ -543,13 +445,14 @@ struct DashboardView: View {
                                             .font(.subheadline.weight(.medium))
                                             .foregroundStyle(.primary)
                                             .lineLimit(1)
-                                        Text(topic.examWeight)
+                                            .minimumScaleFactor(0.85)
+                                        Text(topic.examWeight(level: selectedLevel))
                                             .font(.caption2)
                                             .foregroundStyle(.secondary)
                                             .padding(.horizontal, 5)
                                             .padding(.vertical, 1)
                                             .background(Color.elevatedSurface, in: Capsule())
-                                        Spacer()
+                                        Spacer(minLength: 0)
                                         Text("\(stat.answeredQuestions)/\(stat.totalQuestions)")
                                             .font(.caption.monospacedDigit())
                                             .foregroundStyle(.secondary)
@@ -592,11 +495,10 @@ struct DashboardView: View {
         )
     }
 
-    private func open(savedQuiz: SavedQuiz) {
-        let map = Dictionary(questions.map { ($0.id, $0) }, uniquingKeysWith: { first, _ in first })
-        let ordered = savedQuiz.questionIDs.compactMap { map[$0] }
-        guard !ordered.isEmpty else { return }
-        activeSession = QuizSession(title: savedQuiz.title, questions: ordered, savedQuiz: savedQuiz)
+    private func open(savedQuiz: SavedQuizInfo) {
+        if let session = StudyService(context: context).session(for: savedQuiz, in: level) {
+            activeSession = session
+        }
     }
 }
 
@@ -614,11 +516,12 @@ private struct NewStudySessionSheet: View {
         var id: String { rawValue }
     }
 
-    let questions: [Question]
-    let progress: [QuestionProgress]
+    let level: QuestionBank.Level
+    let progress: [String: ProgressInfo]
     let onStart: (QuizSession) -> Void
 
     @Environment(\.dismiss) private var dismiss
+    @AppStorage(CFATheme.PrefKeys.selectedLevel) private var selectedLevel = 1
     @State private var filter: PoolFilter = .unanswered
     @State private var selectedTopics: Set<Topic> = Set(Topic.allCases)
     @State private var questionCount: Int = 20
@@ -626,12 +529,8 @@ private struct NewStudySessionSheet: View {
 
     private let presets = [10, 20, 30, 50, 90]
 
-    private var progressByID: [String: QuestionProgress] {
-        Dictionary(progress.map { ($0.questionID, $0) }, uniquingKeysWith: { a, _ in a })
-    }
-
-    private func matchesFilter(_ q: Question, map: [String: QuestionProgress]) -> Bool {
-        let p = map[q.id]
+    private func matchesFilter(_ q: QuestionInfo) -> Bool {
+        let p = progress[q.id]
         switch filter {
         case .all: return true
         case .unanswered: return (p?.timesAnswered ?? 0) == 0
@@ -641,26 +540,24 @@ private struct NewStudySessionSheet: View {
         }
     }
 
-    private var filteredPool: [Question] {
-        let map = progressByID
+    private var filteredPool: [QuestionInfo] {
         let allowed = Set(selectedTopics.map(\.rawValue))
-        return questions.filter { allowed.contains($0.topicName) && matchesFilter($0, map: map) }
+        return level.infos.filter { allowed.contains($0.topicName) && matchesFilter($0) }
     }
 
-    private func countForTopic(_ topic: Topic, map: [String: QuestionProgress]) -> Int {
-        questions.reduce(0) { acc, q in
-            acc + (q.topicName == topic.rawValue && matchesFilter(q, map: map) ? 1 : 0)
+    /// Matching questions per topic name, counted in a single pass.
+    private func countsByTopic() -> [String: Int] {
+        level.infos.reduce(into: [:]) { counts, q in
+            if matchesFilter(q) { counts[q.topicName, default: 0] += 1 }
         }
     }
 
-    private var effectiveCount: Int {
-        let avail = filteredPool.count
+    private func effectiveCount(avail: Int) -> Int {
         if avail == 0 { return 0 }
         return useAllMatching ? avail : min(questionCount, avail)
     }
 
-    private var sessionTitle: String {
-        let n = effectiveCount
+    private func sessionTitle(count n: Int) -> String {
         if selectedTopics.count == 1, let only = selectedTopics.first {
             return "\(only.shortName) (\(n))"
         }
@@ -671,8 +568,9 @@ private struct NewStudySessionSheet: View {
     }
 
     var body: some View {
-        let map = progressByID
-        let avail = filteredPool.count
+        let topicCounts = countsByTopic()
+        let avail = selectedTopics.reduce(0) { $0 + (topicCounts[$1.rawValue] ?? 0) }
+        let effectiveCount = effectiveCount(avail: avail)
 
         NavigationStack {
             VStack(spacing: 0) {
@@ -698,7 +596,7 @@ private struct NewStudySessionSheet: View {
                                                     isSelected ? Color.brand : Color.elevatedSurface,
                                                     in: Capsule()
                                                 )
-                                                .foregroundStyle(isSelected ? .white : .primary)
+                                                .foregroundStyle(isSelected ? CFATheme.Colors.onBrand : .primary)
                                         }
                                         .buttonStyle(.plain)
                                     }
@@ -732,7 +630,7 @@ private struct NewStudySessionSheet: View {
                                                 active ? Color.brand : Color.elevatedSurface,
                                                 in: RoundedRectangle(cornerRadius: 10, style: .continuous)
                                             )
-                                            .foregroundStyle(active ? .white : .primary)
+                                            .foregroundStyle(active ? CFATheme.Colors.onBrand : .primary)
                                     }
                                     .buttonStyle(.plain)
                                 }
@@ -748,7 +646,7 @@ private struct NewStudySessionSheet: View {
                                             useAllMatching ? Color.brand : Color.elevatedSurface,
                                             in: RoundedRectangle(cornerRadius: 10, style: .continuous)
                                         )
-                                        .foregroundStyle(useAllMatching ? .white : .primary)
+                                        .foregroundStyle(useAllMatching ? CFATheme.Colors.onBrand : .primary)
                                 }
                                 .buttonStyle(.plain)
                             }
@@ -792,7 +690,7 @@ private struct NewStudySessionSheet: View {
                             VStack(spacing: 0) {
                                 ForEach(Array(Topic.allCases.enumerated()), id: \.element.id) { idx, topic in
                                     let isOn = selectedTopics.contains(topic)
-                                    let topicAvail = countForTopic(topic, map: map)
+                                    let topicAvail = topicCounts[topic.rawValue] ?? 0
 
                                     Button {
                                         if isOn {
@@ -811,7 +709,7 @@ private struct NewStudySessionSheet: View {
                                                     .font(.subheadline.weight(.medium))
                                                     .foregroundStyle(.primary)
                                                     .lineLimit(1)
-                                                Text("Exam weight \(topic.examWeight)")
+                                                Text("Exam weight \(topic.examWeight(level: selectedLevel))")
                                                     .font(.caption2)
                                                     .foregroundStyle(.secondary)
                                             }
@@ -853,7 +751,7 @@ private struct NewStudySessionSheet: View {
                         let pool = filteredPool.shuffled()
                         let picked = useAllMatching ? pool : Array(pool.prefix(effectiveCount))
                         guard !picked.isEmpty else { return }
-                        onStart(QuizSession(title: sessionTitle, questions: picked))
+                        onStart(QuizSession(title: sessionTitle(count: effectiveCount), questions: level.questions(for: picked)))
                     } label: {
                         HStack {
                             Image(systemName: "play.fill")
@@ -865,7 +763,7 @@ private struct NewStudySessionSheet: View {
                         .frame(maxWidth: .infinity)
                         .padding(.vertical, 12)
                     }
-                    .buttonStyle(.borderedProminent)
+                    .buttonStyle(.brandProminent)
                     .disabled(effectiveCount == 0)
                     .padding(16)
                     .background(Color.cardBackground)

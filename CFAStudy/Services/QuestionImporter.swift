@@ -251,11 +251,15 @@ enum QuestionImporter {
 
     private static let bundledHashKey = "bundledQuestionBankHash"
 
-    /// Imports bundled Resources/questions.json (Level I) and Resources/questions_l2.json (Level II)
-    /// the first time the app starts, and again whenever either file changes.
-    @discardableResult
-    static func importBundledQuestionsIfNeeded(into context: ModelContext,
-                                               force: Bool = false) throws -> ImportResult? {
+    /// Decoded bundled questions that still have to be saved.
+    struct PendingImport: Sendable {
+        let items: [QuestionDTO]
+        fileprivate let hash: String
+    }
+
+    /// Reads, hashes and (only if changed) decodes the bundled files. Touches no
+    /// database state, so it can run off the main thread. Returns nil if nothing changed.
+    static func pendingBundledImport(force: Bool = false) throws -> PendingImport? {
         let resourceNames = ["questions", "questions_l2"]
         var payloads: [Data] = []
         var hasher = SHA256()
@@ -268,17 +272,30 @@ enum QuestionImporter {
         }
         guard !payloads.isEmpty else { return nil }
         let hash = hasher.finalize().map { String(format: "%02x", $0) }.joined()
-        let defaults = UserDefaults.standard
-        if !force, defaults.string(forKey: bundledHashKey) == hash {
+        if !force, UserDefaults.standard.string(forKey: bundledHashKey) == hash {
             return nil // already imported these exact files
         }
         var combined: [QuestionDTO] = []
         for data in payloads {
             combined.append(contentsOf: try decodeJSON(data))
         }
-        let result = try upsert(combined, into: context)
-        defaults.set(hash, forKey: bundledHashKey)
+        return PendingImport(items: combined, hash: hash)
+    }
+
+    @discardableResult
+    static func save(_ pending: PendingImport, into context: ModelContext) throws -> ImportResult {
+        let result = try upsert(pending.items, into: context)
+        UserDefaults.standard.set(pending.hash, forKey: bundledHashKey)
         return result
+    }
+
+    /// Imports bundled Resources/questions.json (Level I) and Resources/questions_l2.json (Level II)
+    /// the first time the app starts, and again whenever either file changes.
+    @discardableResult
+    static func importBundledQuestionsIfNeeded(into context: ModelContext,
+                                               force: Bool = false) throws -> ImportResult? {
+        guard let pending = try pendingBundledImport(force: force) else { return nil }
+        return try save(pending, into: context)
     }
 }
 

@@ -11,85 +11,53 @@ struct ReviewView: View {
     }
 
     @Environment(\.modelContext) private var context
-    @Query private var allQuestions: [Question]
-    @Query private var allProgress: [QuestionProgress]
-    @Query(sort: \SavedQuiz.updatedAt, order: .reverse) private var allSavedQuizzes: [SavedQuiz]
+    @Environment(QuestionBank.self) private var bank
+    @Environment(StudyData.self) private var study
     @AppStorage(CFATheme.PrefKeys.selectedLevel) private var selectedLevel = 1
     @State private var bankTab: BankTab = .incorrect
     @State private var showTopicDecks = false
     @State private var activeSession: QuizSession?
     @State private var flashcardSession: QuizSession?
 
-    private var questions: [Question] {
-        allQuestions.filter { $0.level == selectedLevel }
-    }
+    private var level: QuestionBank.Level { bank.level(selectedLevel) }
 
-    private var levelQuestionIDs: Set<String> {
-        Set(questions.map(\.id))
-    }
+    private var data: StudyData.Level { study.level(selectedLevel) }
 
-    private var progress: [QuestionProgress] {
-        let ids = levelQuestionIDs
-        return allProgress.filter { ids.contains($0.questionID) }
-    }
-
-    private var savedQuizzes: [SavedQuiz] {
-        let ids = levelQuestionIDs
-        return allSavedQuizzes.filter { quiz in
-            guard let first = quiz.questionIDs.first else { return false }
-            return ids.contains(first)
-        }
-    }
-
-    private var progressByID: [String: QuestionProgress] {
-        Dictionary(progress.map { ($0.questionID, $0) }, uniquingKeysWith: { a, _ in a })
-    }
-
-    private var incorrectQuestions: [Question] {
-        let map = progressByID
-        return questions.filter { map[$0.id]?.needsReview == true }
-    }
-
-    private var bookmarkedQuestions: [Question] {
-        let map = progressByID
-        return questions.filter { map[$0.id]?.isBookmarked == true }
-    }
-
-    private var activeBankQuestions: [Question] {
-        bankTab == .incorrect ? incorrectQuestions : bookmarkedQuestions
-    }
-
-    private var completedQuizzes: [SavedQuiz] {
-        savedQuizzes.filter { $0.isCompleted && !$0.questionIDs.isEmpty }
-    }
-
-    private var groupedBank: [(topic: Topic, items: [Question])] {
-        let byTopic = Dictionary(grouping: activeBankQuestions) { $0.topicName }
+    private func grouped(_ ids: [String]) -> [(topic: Topic, items: [Question])] {
+        let byTopic = Dictionary(grouping: ids) { bank.infoByID[$0]?.topic }
         return Topic.allCases.compactMap { topic in
-            guard let items = byTopic[topic.rawValue], !items.isEmpty else { return nil }
-            return (topic, items)
+            guard let ids = byTopic[topic] else { return nil }
+            let items = level.questions(for: ids)
+            return items.isEmpty ? nil : (topic, items)
         }
     }
 
-    private var dueCount: Int {
-        let now = Date.now
-        return progress.filter { ($0.fsrsDueDate ?? .distantFuture) <= now }.count
+    /// Size of the deck `dueFlashcards` would build, without building or shuffling it.
+    private func flashcardDeckSize(dueCount: Int) -> Int {
+        if dueCount > 0 { return dueCount }
+        let priority = data.progress.values.reduce(0) { $0 + ($1.needsReview || $1.isBookmarked ? 1 : 0) }
+        return min(20, priority > 0 ? priority : level.infos.count)
     }
 
     private var dueFlashcards: [Question] {
         let now = Date.now
-        let map = progressByID
-        let due = questions.filter { (map[$0.id]?.fsrsDueDate ?? .distantFuture) <= now }
-        if !due.isEmpty { return due.shuffled() }
-        let priority = questions.filter { q in
-            let p = map[q.id]
-            return p?.needsReview == true || p?.isBookmarked == true
-        }
-        if !priority.isEmpty { return Array(priority.shuffled().prefix(20)) }
-        return Array(questions.shuffled().prefix(20))
+        let map = data.progress
+        let due = map.values.filter { ($0.dueDate ?? .distantFuture) <= now }.map(\.questionID)
+        if !due.isEmpty { return level.questions(for: due.shuffled()) }
+        let priority = map.values.filter { $0.needsReview || $0.isBookmarked }.map(\.questionID)
+        if !priority.isEmpty { return level.questions(for: Array(priority.shuffled().prefix(20))) }
+        return Array(level.questions.shuffled().prefix(20))
     }
 
     var body: some View {
+        let level = level
+        let data = data
+        let dueCount = data.dueCount
+        let deckSize = flashcardDeckSize(dueCount: dueCount)
+        let activeBankIDs = bankTab == .incorrect ? data.incorrectIDs : data.bookmarkedIDs
+        let groupedBank = bankTab == .history ? [] : grouped(activeBankIDs)
+        let completedQuizzes = data.completedQuizzes
+
         List {
             Section {
                 Text("Review Hub")
@@ -130,13 +98,13 @@ struct ReviewView: View {
                                 flashcardSession = QuizSession(title: "Daily FSRS Review", questions: deck)
                             }
                         } label: {
-                            Label("Start Flashcards (\(dueFlashcards.count))", systemImage: "rectangle.stack.fill")
+                            Label("Start Flashcards (\(deckSize))", systemImage: "rectangle.stack.fill")
                                 .fontWeight(.semibold)
                                 .frame(maxWidth: .infinity)
                                 .padding(.vertical, 6)
                         }
-                        .buttonStyle(.borderedProminent)
-                        .disabled(questions.isEmpty)
+                        .buttonStyle(.brandProminent)
+                        .disabled(level.infos.isEmpty)
 
                         Button {
                             withAnimation { showTopicDecks.toggle() }
@@ -152,12 +120,12 @@ struct ReviewView: View {
 
                 if showTopicDecks {
                     ForEach(Topic.allCases) { topic in
-                        let pool = questions.filter { $0.topicName == topic.rawValue }
+                        let pool = level.infos(in: topic)
                         Button {
                             if !pool.isEmpty {
                                 flashcardSession = QuizSession(
                                     title: "\(topic.shortName) Flashcards",
-                                    questions: Array(pool.shuffled().prefix(20))
+                                    questions: level.questions(for: pool.shuffled().prefix(20))
                                 )
                             }
                         } label: {
@@ -176,25 +144,26 @@ struct ReviewView: View {
                     }
                 }
             }
+            .listRowBackground(Color.cardBackground)
 
             // Remediation Banks & Quiz History Switcher
             Section {
                 VStack(spacing: 10) {
                     Picker("Bank", selection: $bankTab) {
-                        Text("Incorrect (\(incorrectQuestions.count))").tag(BankTab.incorrect)
-                        Text("Bookmarked (\(bookmarkedQuestions.count))").tag(BankTab.bookmarked)
+                        Text("Incorrect (\(data.incorrectIDs.count))").tag(BankTab.incorrect)
+                        Text("Bookmarked (\(data.bookmarkedIDs.count))").tag(BankTab.bookmarked)
                         Text("History (\(completedQuizzes.count))").tag(BankTab.history)
                     }
                     .pickerStyle(.segmented)
 
-                    if bankTab != .history && !activeBankQuestions.isEmpty {
+                    if bankTab != .history && !activeBankIDs.isEmpty {
                         Button {
                             activeSession = QuizSession(
                                 title: bankTab == .incorrect ? "Review Incorrect" : "Bookmarked Review",
-                                questions: activeBankQuestions.shuffled()
+                                questions: level.questions(for: activeBankIDs.shuffled())
                             )
                         } label: {
-                            Label("Practice All \(bankTab.rawValue) (\(activeBankQuestions.count))", systemImage: "play.fill")
+                            Label("Practice All \(bankTab.rawValue) (\(activeBankIDs.count))", systemImage: "play.fill")
                                 .fontWeight(.semibold)
                                 .frame(maxWidth: .infinity)
                                 .padding(.vertical, 6)
@@ -218,18 +187,14 @@ struct ReviewView: View {
                     }
                 } else {
                     Section("Completed Quizzes (\(completedQuizzes.count))") {
-                        let byID = Dictionary(questions.map { ($0.id, $0) }, uniquingKeysWith: { a, _ in a })
                         ForEach(completedQuizzes) { quiz in
-                            let total = quiz.questionIDs.count
-                            let correct = quiz.submittedAnswers.reduce(0) { acc, pair in
-                                acc + (byID[pair.key]?.correctIndex == pair.value ? 1 : 0)
-                            }
+                            let total = quiz.total
+                            let correct = quiz.correct
                             let pct = total == 0 ? 0 : Int((Double(correct) / Double(total) * 100).rounded())
 
                             Button {
-                                let ordered = quiz.questionIDs.compactMap { byID[$0] }
-                                if !ordered.isEmpty {
-                                    activeSession = QuizSession(title: quiz.title, questions: ordered, savedQuiz: quiz)
+                                if let session = StudyService(context: context).session(for: quiz, in: level) {
+                                    activeSession = session
                                 }
                             } label: {
                                 HStack(spacing: 12) {
@@ -263,14 +228,15 @@ struct ReviewView: View {
                             }
                             .swipeActions(edge: .trailing) {
                                 Button(role: .destructive) {
-                                    context.delete(quiz)
-                                    try? context.save()
+                                    StudyService(context: context).deleteSavedQuiz(id: quiz.id)
+                                    study.refreshNow()
                                 } label: {
                                     Label("Delete", systemImage: "trash")
                                 }
                             }
                         }
                     }
+                    .listRowBackground(Color.cardBackground)
                 }
             } else if groupedBank.isEmpty {
                 Section {
@@ -316,12 +282,14 @@ struct ReviewView: View {
                                 if bankTab == .bookmarked {
                                     Button(role: .destructive) {
                                         StudyService(context: context).toggleBookmark(q)
+                                        study.refreshNow()
                                     } label: {
                                         Label("Remove", systemImage: "bookmark.slash")
                                     }
                                 }
                             }
                         }
+                        .listRowBackground(Color.cardBackground)
                     } header: {
                         HStack {
                             Text("\(group.topic.rawValue) (\(group.items.count))")

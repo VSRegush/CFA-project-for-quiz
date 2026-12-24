@@ -106,7 +106,7 @@ enum CFATheme {
 
         static let brandPrimary = dynamic(light: 0x0F346C, dark: 0x6FA8F5, palenight: 0x80CBC4, ryujin: 0xF17754)
         static let brandTint = dynamic(light: 0xEBF2FC, dark: 0x17273F, palenight: 0x233A42, ryujin: 0x2D1E24)
-        static let onBrand = dynamic(light: 0xFFFFFF, dark: 0xFFFFFF, palenight: 0x1B1E2B, ryujin: 0x081426)
+        static let onBrand = dynamic(light: 0xFFFFFF, dark: 0x0B1B33, palenight: 0x1B1E2B, ryujin: 0x081426)
 
         static let correct = dynamic(light: 0x198743, dark: 0x34C77B, palenight: 0xC3E88D, ryujin: 0x6FD08C)
         static let correctTint = dynamic(light: 0xEAF7EF, dark: 0x122B1E, palenight: 0x2A3828, ryujin: 0x102B26)
